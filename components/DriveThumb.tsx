@@ -131,6 +131,7 @@ export function ImageLightbox({
   token,
   more,
   preview,
+  footer,
 }: {
   driveFileId: string;
   title?: string;
@@ -143,6 +144,8 @@ export function ImageLightbox({
   /** Show a 1600px white-backed preview, no Download (line sheet proposals:
    *  the client sees the mockup, it doesn't take the original file). */
   preview?: boolean;
+  /** Under the picture, e.g. a planner card's answer buttons. */
+  footer?: React.ReactNode;
 }) {
   const t = token ? `&t=${encodeURIComponent(token)}` : "";
   const ids = [driveFileId, ...(more || [])];
@@ -229,6 +232,9 @@ export function ImageLightbox({
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const handler = (e: KeyboardEvent) => {
+      // typing in the footer (a note box): its keys are its own
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT")) return;
       if (e.key === "Escape") onClose();
       if (ids.length > 1 && e.key === "ArrowRight") step(1);
       if (ids.length > 1 && e.key === "ArrowLeft") step(-1);
@@ -332,7 +338,8 @@ export function ImageLightbox({
           src={`/api/files/thumbnail?id=${fileId}&size=1600${preview ? "&thumb=1" : ""}${t}`}
           alt={title || ""}
           ref={imgRef}
-          style={{ touchAction: "none", maxWidth: "100%", maxHeight: `calc(92vh - ${ids.length > 1 ? 96 : 60}px)`, objectFit: "contain", borderRadius: 10, display: "block", background: preview ? "#fff" : undefined }}
+          // a plain <img>: hold it on a phone to save it to Photos
+          style={{ WebkitTouchCallout: "default", touchAction: "none", maxWidth: "100%", maxHeight: `calc(92vh - ${(ids.length > 1 ? 96 : 60) + (footer ? 190 : 0)}px)`, objectFit: "contain", borderRadius: 10, display: "block", background: preview ? "#fff" : undefined }}
         />
       </div>
       {ids.length > 1 && (
@@ -345,6 +352,7 @@ export function ImageLightbox({
           <button onClick={() => step(1)} aria-label="Next view" style={{ ...headerBtn, width: 36, padding: 0, fontSize: 16 }}>›</button>
         </div>
       )}
+      {footer && <div onClick={(e) => e.stopPropagation()} style={{ width: "min(520px, 96vw)", marginTop: 12 }}>{footer}</div>}
     </div>,
     document.body
   );

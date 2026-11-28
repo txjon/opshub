@@ -102,11 +102,12 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   const [hold, setHold] = useState<{ id: string; group: Group } | null>(null);
   const [zoom, setZoom] = useState<ViewItem | null>(null);
   const [err, setErr] = useState("");
-  // The client's layout (Jon, Nov 27): "list" = full cards to answer on,
-  // "grid" = small tiles (3 across on a phone) to look over; a tile shows
-  // its answer and opens full screen. Remembered per browser.
+  // The layout, both seats (Jon, Nov 27): "list" = full cards, "grid" =
+  // small tiles (3 across on a phone) to look over; a tile shows its answer,
+  // and the full-screen viewer answers. Remembered per browser, per seat.
   const [layout, setLayout] = useState<"list" | "grid">("list");
-  useEffect(() => { try { if (localStorage.getItem("planner-layout") === "grid") setLayout("grid"); } catch {} }, []);
+  const layoutKey = staff ? "planner-layout-hpd" : "planner-layout";
+  useEffect(() => { try { if (localStorage.getItem(layoutKey) === "grid") setLayout("grid"); } catch {} }, []);
   const pickLayout = (l: "list" | "grid") => {
     // a note box open (a tile has none): save what's typed first, like pick()
     if (noteFor && noteRef.current) {
@@ -114,9 +115,21 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       el.dataset.cancel = "1";
       if (it) void saveNote(it, el.value, noteFor.mode); else setNoteFor(null);
     }
-    setLayout(l); try { localStorage.setItem("planner-layout", l); } catch {}
+    setLayout(l); try { localStorage.setItem(layoutKey, l); } catch {}
   };
-  const tiles = layout === "grid" && !staff;
+  const tiles = layout === "grid";
+  // the viewer shows the card as it is now (answers update it live)
+  const zoomed = zoom ? items.find(x => x.id === zoom.id) || null : null;
+  // closing the viewer unmounts its note box without a blur (iPhone):
+  // save what's typed there first, like pick()
+  const closeZoom = () => {
+    if (zoom && noteFor?.id === zoom.id && noteRef.current) {
+      const el = noteRef.current, it = items.find(x => x.id === zoom.id);
+      el.dataset.cancel = "1";
+      if (it) void saveNote(it, el.value, noteFor.mode); else setNoteFor(null);
+    }
+    setZoom(null);
+  };
   // notes stay folded behind a comment icon (Jon, Nov 26); tap it to read
   const [shownNotes, setShownNotes] = useState<string[]>([]);
   // On a phone the note box's blur can land just BEFORE the tap that caused
@@ -222,7 +235,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   // retires (mig 214). HPD taps a picture to select it instead.
   function openZoom(it: ViewItem) {
     setZoom(it);
-    if (!it.badge || it.badge === "draft") return;
+    if (staff || !it.badge || it.badge === "draft") return;
     patchLocal(it.id, { badge: null });
     void save({ itemId: it.id, seen: true }).catch(() => {});
   }
@@ -244,20 +257,48 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     await post({ itemId: it.id, note });
   }
 
+  const quote = (text: string) => <span style={{ fontStyle: "italic", overflowWrap: "anywhere" }}>&ldquo;{text}&rdquo;</span>;
+  const cap = (text: string, color: string = C.faint) => <span style={{ display: "block", fontSize: 9.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color, marginBottom: 3 }}>{text}</span>;
+  // the note box (one open at a time, on the card or in the viewer: noteRef)
+  const noteBox = (it: ViewItem, open: { mode: "change" | "note" }) => (
+    <textarea key={open.mode} ref={noteRef} autoFocus rows={2} defaultValue={open.mode === "change" && (it.noteStale || it.verdict !== "change") ? "" : it.note || ""} maxLength={500}
+      placeholder={open.mode === "change" ? (staff ? "What should change? (their words)" : "What should change?") : "Note"} aria-label={open.mode === "change" ? "What should change?" : "Note"}
+      // Escape cancels: flag it so the blur that follows doesn't save
+      onBlur={e => { if (e.currentTarget.dataset.cancel) return; saveNote(it, e.target.value, open.mode); }}
+      onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } if (e.key === "Escape") { e.currentTarget.dataset.cancel = "1"; setNoteFor(null); } }}
+      style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 8, background: C.surface, border: `1px solid ${open.mode === "change" ? C.amber : C.line}`, borderRadius: 8, outline: "none", color: C.text, fontSize: 16, fontFamily: C.font, padding: "7px 9px", resize: "none", lineHeight: 1.35 }} />
+  );
+  // the note as read: tap it to edit
+  const noteText = (it: ViewItem) => it.note ? (
+    <button disabled={readOnly} onClick={() => { touch(it); setNoteFor({ id: it.id, mode: it.verdict === "change" ? "change" : "note" }); }} title={readOnly ? undefined : "Edit"}
+      style={{ display: "block", width: "100%", textAlign: "left", marginTop: 8, background: "none", border: "none", padding: 0, cursor: "pointer", color: C.dim, fontSize: 12, fontFamily: C.font, lineHeight: 1.4 }}>
+      {/* the note on the picture on screen, or what was asked on the one before it */}
+      {it.noteStale ? cap(it.verdict ? (staff ? "Asked on the last version" : "You asked, on the last version") : (staff ? "Asked. New version is up" : "You asked. Updated, good now?"), it.verdict ? C.faint : C.amber) : it.verdict === "change" ? cap("What to change", C.amber) : null}
+      {quote(it.note)}
+    </button>
+  ) : null;
+  const verdicts = (it: ViewItem) => (
+    <>
+      <VerdictRow value={it.verdict === "liked" ? null : it.verdict} pending={noteFor?.id === it.id && noteFor.mode === "change"} onPick={v => pick(it, v)}
+        p={{ line: C.line, dim: C.dim, ink: C.bg, green: C.green, amber: C.amber, red: C.red, font: C.font }} />
+      {it.verdictBy === "hpd" && it.verdict && it.verdict !== "liked" && <div style={{ marginTop: 6, fontSize: 9.5, color: C.faint, letterSpacing: "0.04em" }}>Marked by HPD</div>}
+    </>
+  );
+
   const card = (it: ViewItem, handle?: Handle) => {
     const imgs = it.images || [];
-    const open = noteFor?.id === it.id ? noteFor : null;
+    const open = noteFor?.id === it.id && zoom?.id !== it.id ? noteFor : null;
     const sel = staff ? staff.selected.indexOf(it.id) : -1;
     // the item number, on both seats: "#19" in a text means the same card to both
     const no = staff ? staff.numberOf(it) : it.item_no != null ? String(it.item_no).padStart(2, "0") : null;
     const foot = staff?.footnote?.(it);
-    const quote = (text: string) => <span style={{ fontStyle: "italic", overflowWrap: "anywhere" }}>&ldquo;{text}&rdquo;</span>;
-    const cap = (text: string, color: string = C.faint) => <span style={{ display: "block", fontSize: 9.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color, marginBottom: 3 }}>{text}</span>;
     const badgeCol = it.badge === "new" ? C.green : it.badge === "draft" ? C.blue : C.amber;
     return (
       <div key={it.id} className="lsx-card" data-card={it.id} style={{ background: C.panel, border: `1px solid ${sel >= 0 ? C.blue : C.line}`, outline: sel >= 0 ? `2px solid ${C.blue}` : "none", outlineOffset: -1, borderRadius: 14, overflow: "hidden", width: "100%", height: "100%", boxSizing: "border-box", display: "flex", flexDirection: "column" }}>
         <div {...(handle?.attributes || {})} {...(handle?.listeners || {})}
           onClick={e => { if (staff) staff.onSelect(it.id, e.shiftKey); else if (imgs[0]) openZoom(it); }}
+          // HPD: a click selects, so a double-click opens it big (the two clicks cancel out)
+          onDoubleClick={staff && imgs[0] ? () => openZoom(it) : undefined}
           role="button" aria-label={staff ? (sel >= 0 ? "Deselect" : "Select") : "View larger"}
           // overflow hidden: with it, aspect-ratio holds even for a tall picture
           // (otherwise the picture's height wins and the card grows)
@@ -278,7 +319,12 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
           {it.badge && <span style={{ position: "absolute", top: tiles ? 5 : 8, left: tiles ? 5 : 8, fontSize: tiles ? 7.5 : 8.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: badgeCol, background: "rgba(10,10,10,.85)", borderRadius: 6, padding: "3px 8px", zIndex: 3 }}>{it.badge}</span>}
           {no && <span style={{ position: "absolute", left: tiles ? 5 : 8, bottom: tiles ? 5 : 8, fontFamily: C.mono, fontSize: 10, fontWeight: 700, color: "#555", background: "rgba(255,255,255,.92)", borderRadius: 5, padding: "2px 6px", zIndex: 3 }}>{no}</span>}
           {staff && sel >= 0 && <span style={{ position: "absolute", right: 8, top: 8, background: C.blue, color: C.bg, borderRadius: 999, width: 22, height: 22, display: "grid", placeItems: "center", fontSize: 11, fontWeight: 900, zIndex: 3 }}>{sel + 1}</span>}
-          {imgs.length > 2 && !tiles && <span style={{ position: "absolute", right: 8, bottom: 8, fontSize: 9, fontWeight: 800, color: "#555", background: "rgba(255,255,255,.92)", borderRadius: 5, padding: "2px 6px", zIndex: 3 }}>+{imgs.length - 2}</span>}
+          {staff && imgs[0] && sel < 0 && <button className="lsx-tool" title="View big" aria-label="View big"
+            onClick={e => { e.stopPropagation(); openZoom(it); }} onMouseDown={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} onTouchStart={e => e.stopPropagation()}
+            style={{ position: "absolute", right: tiles ? 5 : 8, bottom: tiles ? 5 : 8, zIndex: 3, color: "#555", background: "rgba(255,255,255,.92)", border: "none", borderRadius: 6, width: 26, height: 26, display: "grid", placeItems: "center", cursor: "zoom-in", padding: 0 }}>
+            <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M15 3h6v6" /><path d="M9 21H3v-6" /><path d="M21 3l-7 7" /><path d="M3 21l7-7" /></svg>
+          </button>}
+          {imgs.length > 2 && !tiles && <span style={{ position: "absolute", right: staff ? 40 : 8, bottom: 8, fontSize: 9, fontWeight: 800, color: "#555", background: "rgba(255,255,255,.92)", borderRadius: 5, padding: "2px 6px", zIndex: 3 }}>+{imgs.length - 2}</span>}
           {staff && sel < 0 && staff.tools(it)}
         </div>
         {tiles ? (
@@ -308,27 +354,11 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
               </button>
             )}
           </div>
-          {open ? (
-            <textarea key={open.mode} ref={noteRef} autoFocus rows={2} defaultValue={open.mode === "change" && (it.noteStale || it.verdict !== "change") ? "" : it.note || ""} maxLength={500}
-              placeholder={open.mode === "change" ? (staff ? "What should change? (their words)" : "What should change?") : "Note"} aria-label={open.mode === "change" ? "What should change?" : "Note"}
-              // Escape cancels: flag it so the blur that follows doesn't save
-              onBlur={e => { if (e.currentTarget.dataset.cancel) return; saveNote(it, e.target.value, open.mode); }}
-              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } if (e.key === "Escape") { e.currentTarget.dataset.cancel = "1"; setNoteFor(null); } }}
-              style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 8, background: C.surface, border: `1px solid ${open.mode === "change" ? C.amber : C.line}`, borderRadius: 8, outline: "none", color: C.text, fontSize: 16, fontFamily: C.font, padding: "7px 9px", resize: "none", lineHeight: 1.35 }} />
-          ) : it.note && shownNotes.includes(it.id) ? (
-            <button disabled={readOnly} onClick={() => { touch(it); setNoteFor({ id: it.id, mode: it.verdict === "change" ? "change" : "note" }); }} title={readOnly ? undefined : "Edit"}
-              style={{ display: "block", width: "100%", textAlign: "left", marginTop: 8, background: "none", border: "none", padding: 0, cursor: "pointer", color: C.dim, fontSize: 12, fontFamily: C.font, lineHeight: 1.4 }}>
-              {/* the note on the picture on screen, or what was asked on the one before it */}
-              {it.noteStale ? cap(it.verdict ? (staff ? "Asked on the last version" : "You asked, on the last version") : (staff ? "Asked. New version is up" : "You asked. Updated, good now?"), it.verdict ? C.faint : C.amber) : it.verdict === "change" ? cap("What to change", C.amber) : null}
-              {quote(it.note)}
-            </button>
-          ) : null}
+          {open ? noteBox(it, open) : shownNotes.includes(it.id) ? noteText(it) : null}
           {foot}
           {/* actions pinned to the card's foot: every card in a row lines up, whatever the name or note length */}
           <div style={{ marginTop: "auto", paddingTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>
-            <VerdictRow value={it.verdict === "liked" ? null : it.verdict} pending={open?.mode === "change"} onPick={v => pick(it, v)}
-              p={{ line: C.line, dim: C.dim, ink: C.bg, green: C.green, amber: C.amber, red: C.red, font: C.font }} />
-            {it.verdictBy === "hpd" && it.verdict && it.verdict !== "liked" && <div style={{ marginTop: 6, fontSize: 9.5, color: C.faint, letterSpacing: "0.04em" }}>Marked by HPD</div>}
+            {verdicts(it)}
             {addToRelease && it.verdict === "asis" && (() => {
               const inRels = releases.filter(r => r.cardIds.includes(it.id));
               const can = releases.filter(r => addToRelease.addable.includes(r.id) && !r.cardIds.includes(it.id));
@@ -381,7 +411,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     ? { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100px, calc((100% - 16px) / 3)), 1fr))", gap: 8, marginTop: 12 }
     : { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 12, marginTop: 12 };
   // the layout switch: two small icons, the one on shows filled
-  const layoutSwitch = staff ? null : (
+  const layoutSwitch = (
     <span role="group" aria-label="Layout" style={{ flex: "none", marginLeft: "auto", display: "flex", gap: 2, alignSelf: "center" }}>
       {(["list", "grid"] as const).map(l => (
         <button key={l} onClick={() => pickLayout(l)} aria-pressed={layout === l} aria-label={l === "list" ? "Big cards" : "Grid"} title={l === "list" ? "Big cards" : "Grid"}
@@ -401,10 +431,11 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         .lsx-filters{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;margin:22px -18px 0;padding:0 18px;background:rgba(10,10,10,.94);backdrop-filter:blur(10px);border-bottom:1px solid ${C.line2}}
         .lsx-chips{flex:1;min-width:0;display:flex;gap:22px;overflow-x:auto;scrollbar-width:none}.lsx-chips::-webkit-scrollbar{display:none}
         @media(min-width:641px){.lsx-filters{top:${stickyTop}px}}
+        .lsx-hold{display:none}@media (hover:none){.lsx-hold{display:block}}
         .lsx-card .lsx-tool{opacity:0;transition:opacity .12s}.lsx-card:hover .lsx-tool,.lsx-card .lsx-tool:focus-visible{opacity:1}@media (hover:none){.lsx-card .lsx-tool{opacity:1}}
       ` }} />
       {head}
-      {!staff && <div style={{ marginTop: 6, fontSize: 11.5, color: C.faint }}>{tiles ? "Tap a piece to see it big. Switch to big cards to answer." : "Tap As is, Change or Pass on anything. Tap it again to undo. We see it instantly."}</div>}
+      {!staff && <div style={{ marginTop: 6, fontSize: 11.5, color: C.faint }}>{tiles ? "Tap a piece to see it big and answer it." : "Tap As is, Change or Pass on anything. Tap it again to undo. We see it instantly."}</div>}
       {err && <div role="alert" onClick={() => setErr("")} style={{ position: "fixed", left: 16, right: 16, bottom: staff ? 190 : 84, zIndex: 260, maxWidth: 520, margin: "0 auto", background: C.surface, border: `1px solid ${C.red}`, borderRadius: 10, padding: "11px 14px", fontSize: 13, color: C.text }}>{err}</div>}
       <div className="lsx-anchor" />
       {(groups.length > 1 || relChips.length > 0) && (
@@ -435,9 +466,17 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
             : <div style={grid}>{g.list.map(it => card(it))}</div>}
         </section>
       ))}
-      {zoom && (
-        <ImageLightbox preview driveFileId={zoom.images[0].driveId} more={zoom.images.slice(1).map(m => m.driveId)}
-          title={zoom.name || undefined} onClose={() => setZoom(null)} />
+      {zoomed && (
+        <ImageLightbox preview driveFileId={zoomed.images[0].driveId} more={zoomed.images.slice(1).map(m => m.driveId)}
+          title={zoomed.name || undefined} onClose={closeZoom}
+          footer={
+            // the card's answer, right under the picture (Jon, Nov 28)
+            <div style={{ fontFamily: C.font, color: C.text, background: "rgba(19,19,19,.92)", border: `1px solid ${C.line}`, borderRadius: 12, padding: "10px 12px 12px" }}>
+              {noteFor?.id === zoomed.id ? noteBox(zoomed, noteFor) : noteText(zoomed)}
+              <div style={{ marginTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>{verdicts(zoomed)}</div>
+              <div className="lsx-hold" style={{ marginTop: 8, fontSize: 10.5, color: C.faint, textAlign: "center" }}>Hold the picture to save it to your phone</div>
+            </div>
+          } />
       )}
     </div>
   );
