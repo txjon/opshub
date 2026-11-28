@@ -280,6 +280,35 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     </>
   );
 
+  // "+ Add to release" on an As is card (the client's seat), on the card and in the viewer
+  const relPicker = (it: ViewItem) => {
+    if (!addToRelease || it.verdict !== "asis") return null;
+    const inRels = releases.filter(r => r.cardIds.includes(it.id));
+    const can = releases.filter(r => addToRelease.addable.includes(r.id) && !r.cardIds.includes(it.id));
+    const go = async (rid: string | null) => {
+      setAdding(true);
+      const ok = await queued(() => addToRelease.add(it, rid));
+      setAdding(false);
+      if (ok) setRelFor(null);
+    };
+    const row: React.CSSProperties = { display: "block", width: "100%", textAlign: "left", background: C.surface, border: `1px solid ${C.line}`, borderRadius: 8, padding: "8px 10px", color: C.text, fontFamily: C.font, fontSize: 11.5, fontWeight: 700, cursor: "pointer" };
+    return (
+      <div style={{ marginTop: 8 }}>
+        {inRels.length > 0 && <div style={{ fontSize: 10, color: C.dim, marginBottom: 4 }}>In {inRels.map(r => relLabel(r, releases)).join(", ")}</div>}
+        {relFor === it.id ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            {can.map(r => <button key={r.id} disabled={adding} onClick={() => go(r.id)} style={row}>{relLabel(r, releases)}</button>)}
+            <button disabled={adding} onClick={() => go(null)} style={{ ...row, background: "transparent", color: C.dim }}>+ New release</button>
+            <button disabled={adding} onClick={() => setRelFor(null)} style={{ background: "none", border: "none", color: C.faint, fontSize: 11, fontFamily: C.font, cursor: "pointer", padding: "2px 0" }}>{adding ? "Adding…" : "Cancel"}</button>
+          </div>
+        ) : (
+          <button onClick={() => { touch(it); setRelFor(it.id); }}
+            style={{ background: "none", border: "none", borderBottom: `1px dotted ${C.dim}`, padding: 0, color: C.text, fontFamily: C.font, fontSize: 11, fontWeight: 700, cursor: "pointer" }}>+ Add to release</button>
+        )}
+      </div>
+    );
+  };
+
   const card = (it: ViewItem, handle?: Handle) => {
     const imgs = it.images || [];
     const open = noteFor?.id === it.id && zoom?.id !== it.id ? noteFor : null;
@@ -354,32 +383,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
           {/* actions pinned to the card's foot: every card in a row lines up, whatever the name or note length */}
           <div style={{ marginTop: "auto", paddingTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>
             {verdicts(it)}
-            {addToRelease && it.verdict === "asis" && (() => {
-              const inRels = releases.filter(r => r.cardIds.includes(it.id));
-              const can = releases.filter(r => addToRelease.addable.includes(r.id) && !r.cardIds.includes(it.id));
-              const go = async (rid: string | null) => {
-                setAdding(true);
-                const ok = await queued(() => addToRelease.add(it, rid));
-                setAdding(false);
-                if (ok) setRelFor(null);
-              };
-              const row: React.CSSProperties = { display: "block", width: "100%", textAlign: "left", background: C.surface, border: `1px solid ${C.line}`, borderRadius: 8, padding: "8px 10px", color: C.text, fontFamily: C.font, fontSize: 11.5, fontWeight: 700, cursor: "pointer" };
-              return (
-                <div style={{ marginTop: 8 }}>
-                  {inRels.length > 0 && <div style={{ fontSize: 10, color: C.dim, marginBottom: 4 }}>In {inRels.map(r => relLabel(r, releases)).join(", ")}</div>}
-                  {relFor === it.id ? (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                      {can.map(r => <button key={r.id} disabled={adding} onClick={() => go(r.id)} style={row}>{relLabel(r, releases)}</button>)}
-                      <button disabled={adding} onClick={() => go(null)} style={{ ...row, background: "transparent", color: C.dim }}>+ New release</button>
-                      <button disabled={adding} onClick={() => setRelFor(null)} style={{ background: "none", border: "none", color: C.faint, fontSize: 11, fontFamily: C.font, cursor: "pointer", padding: "2px 0" }}>{adding ? "Adding…" : "Cancel"}</button>
-                    </div>
-                  ) : (
-                    <button onClick={() => { touch(it); setRelFor(it.id); }}
-                      style={{ background: "none", border: "none", borderBottom: `1px dotted ${C.dim}`, padding: 0, color: C.text, fontFamily: C.font, fontSize: 11, fontWeight: 700, cursor: "pointer" }}>+ Add to release</button>
-                  )}
-                </div>
-              );
-            })()}
+            {relPicker(it)}
           </div>
         </div>
         )}
@@ -468,7 +472,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
             // the card's answer, right under the picture (Jon, Nov 28)
             <div style={{ fontFamily: C.font, color: C.text, background: "rgba(19,19,19,.92)", border: `1px solid ${C.line}`, borderRadius: 12, padding: "10px 12px 12px" }}>
               {noteFor?.id === zoomed.id ? noteBox(zoomed, noteFor) : noteText(zoomed)}
-              <div style={{ marginTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>{verdicts(zoomed)}</div>
+              <div style={{ marginTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>{verdicts(zoomed)}{relPicker(zoomed)}</div>
               <div className="lsx-hold" style={{ marginTop: 8, fontSize: 10.5, color: C.faint, textAlign: "center" }}>Hold the picture to save it to your phone</div>
             </div>
           } />
