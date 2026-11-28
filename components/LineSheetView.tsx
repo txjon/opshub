@@ -108,28 +108,22 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   const [layout, setLayout] = useState<"list" | "grid">("list");
   const layoutKey = staff ? "planner-layout-hpd" : "planner-layout";
   useEffect(() => { try { if (localStorage.getItem(layoutKey) === "grid") setLayout("grid"); } catch {} }, []);
+  // A note box open when the layout or the viewer changes: its textarea
+  // unmounts without a blur (iPhone), so save what's typed first, like pick()
+  const flushNote = () => {
+    if (!noteFor || !noteRef.current) return;
+    const it = items.find(x => x.id === noteFor.id), el = noteRef.current;
+    el.dataset.cancel = "1";
+    if (it) void saveNote(it, el.value, noteFor.mode); else setNoteFor(null);
+  };
   const pickLayout = (l: "list" | "grid") => {
-    // a note box open (a tile has none): save what's typed first, like pick()
-    if (noteFor && noteRef.current) {
-      const it = items.find(x => x.id === noteFor.id), el = noteRef.current;
-      el.dataset.cancel = "1";
-      if (it) void saveNote(it, el.value, noteFor.mode); else setNoteFor(null);
-    }
+    flushNote();
     setLayout(l); try { localStorage.setItem(layoutKey, l); } catch {}
   };
   const tiles = layout === "grid";
   // the viewer shows the card as it is now (answers update it live)
   const zoomed = zoom ? items.find(x => x.id === zoom.id) || null : null;
-  // closing the viewer unmounts its note box without a blur (iPhone):
-  // save what's typed there first, like pick()
-  const closeZoom = () => {
-    if (zoom && noteFor?.id === zoom.id && noteRef.current) {
-      const el = noteRef.current, it = items.find(x => x.id === zoom.id);
-      el.dataset.cancel = "1";
-      if (it) void saveNote(it, el.value, noteFor.mode); else setNoteFor(null);
-    }
-    setZoom(null);
-  };
+  const closeZoom = () => { flushNote(); setZoom(null); };
   // notes stay folded behind a comment icon (Jon, Nov 26); tap it to read
   const [shownNotes, setShownNotes] = useState<string[]>([]);
   // On a phone the note box's blur can land just BEFORE the tap that caused
@@ -234,6 +228,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   // Opening a piece full screen = the client looked: its NEW / UPDATED badge
   // retires (mig 214). HPD taps a picture to select it instead.
   function openZoom(it: ViewItem) {
+    flushNote();
     setZoom(it);
     if (staff || !it.badge || it.badge === "draft") return;
     patchLocal(it.id, { badge: null });
