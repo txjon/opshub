@@ -105,9 +105,10 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   // The layout, both seats (Jon, Nov 27): "list" = full cards, "grid" =
   // small tiles (3 across on a phone) to look over; a tile shows its answer,
   // and the full-screen viewer answers. Remembered per browser, per seat.
-  const [layout, setLayout] = useState<"list" | "grid">("list");
+  // the client starts on the grid (Jon, Nov 28); HPD on big cards
+  const [layout, setLayout] = useState<"list" | "grid">(staff ? "list" : "grid");
   const layoutKey = staff ? "planner-layout-hpd" : "planner-layout";
-  useEffect(() => { try { if (localStorage.getItem(layoutKey) === "grid") setLayout("grid"); } catch {} }, []);
+  useEffect(() => { try { const v = localStorage.getItem(layoutKey); if (v === "grid" || v === "list") setLayout(v); } catch {} }, []);
   // A note box open when the layout or the viewer changes: its textarea
   // unmounts without a blur (iPhone), so save what's typed first, like pick()
   const flushNote = () => {
