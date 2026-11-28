@@ -435,7 +435,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       ` }} />
       {head}
       {!staff && <div style={{ marginTop: 6, fontSize: 11.5, color: C.faint }}>{tiles ? "Tap a piece to see it big and answer it." : "Tap As is, Change or Pass on anything. Tap it again to undo. We see it instantly."}</div>}
-      {err && <div role="alert" onClick={() => setErr("")} style={{ position: "fixed", left: 16, right: 16, bottom: staff ? 190 : 84, zIndex: 260, maxWidth: 520, margin: "0 auto", background: C.surface, border: `1px solid ${C.red}`, borderRadius: 10, padding: "11px 14px", fontSize: 13, color: C.text }}>{err}</div>}
+      {err && !zoomed && <div role="alert" onClick={() => setErr("")} style={{ position: "fixed", left: 16, right: 16, bottom: staff ? 190 : 84, zIndex: 260, maxWidth: 520, margin: "0 auto", background: C.surface, border: `1px solid ${C.red}`, borderRadius: 10, padding: "11px 14px", fontSize: 13, color: C.text }}>{err}</div>}
       <div className="lsx-anchor" />
       {(groups.length > 1 || relChips.length > 0) && (
         <nav className="lsx-filters" aria-label="Groups">
@@ -471,6 +471,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
           footer={
             // the card's answer, right under the picture (Jon, Nov 28)
             <div style={{ fontFamily: C.font, color: C.text, background: "rgba(19,19,19,.92)", border: `1px solid ${C.line}`, borderRadius: 12, padding: "10px 12px 12px" }}>
+              {/* the page's toast sits under the viewer: a failed save shows here */}
+              {err && <div role="alert" onClick={() => setErr("")} style={{ marginBottom: 8, border: `1px solid ${C.red}`, borderRadius: 8, padding: "8px 10px", fontSize: 12.5, color: C.text, background: C.surface }}>{err}</div>}
               {noteFor?.id === zoomed.id ? noteBox(zoomed, noteFor) : noteText(zoomed)}
               <div style={{ marginTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>{verdicts(zoomed)}{relPicker(zoomed)}</div>
               <div className="lsx-hold" style={{ marginTop: 8, fontSize: 10.5, color: C.faint, textAlign: "center" }}>Hold the picture to save it to your phone</div>
