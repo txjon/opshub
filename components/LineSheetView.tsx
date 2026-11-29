@@ -80,9 +80,10 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     tools: (it: ViewItem) => React.ReactNode;             // on the picture, shown on hover
     footnote?: (it: ViewItem) => React.ReactNode;         // one quiet line, e.g. "on HPD-2611-022"
     onRename: (it: ViewItem, name: string) => void;       // the name is a dotted-underline editable for HPD
-    // Concepts is HPD's drag list: wrap its grid (dnd-kit) and pass the
-    // picture's drag handle back into card()
-    concepts?: (list: ViewItem[], card: (it: ViewItem, h?: Handle) => React.ReactNode) => React.ReactNode;
+    // HPD arranges inside every group (Jon, Nov 29: "we're curating a
+    // presentation"): wrap a group's grid (dnd-kit) and pass the picture's
+    // drag handle back into card(). The client's answers move cards between groups.
+    arrange?: (list: ViewItem[], card: (it: ViewItem, h?: Handle) => React.ReactNode) => React.ReactNode;
   };
 }) {
   // local, optimistic edits over the parent's items; a fresh load replaces them
@@ -461,8 +462,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         <section key={g.id} style={{ marginTop: 30 }}>
           <h2 style={{ fontSize: 16, fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.02em", margin: 0, color: C.text }}>{g.name}</h2>
           {g.hint && <div style={{ fontSize: 11.5, color: C.faint, marginTop: 4 }}>{g.hint}</div>}
-          {g.id === "concepts" && staff?.concepts
-            ? <div style={grid}>{staff.concepts(g.list, card)}</div>
+          {staff?.arrange
+            ? <div style={grid}>{staff.arrange(g.list, card)}</div>
             : <div style={grid}>{g.list.map(it => card(it))}</div>}
         </section>
       ))}

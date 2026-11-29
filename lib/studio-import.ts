@@ -34,7 +34,7 @@ const viewable = (f: any): string | null => {
 };
 
 export async function studioRequests(db: Db, clientId: string, boardDriveIds: Set<string>): Promise<StudioRequest[]> {
-  const { data: briefs } = await db.from("art_briefs").select("id, title, state, updated_at, approved_file_id").eq("client_id", clientId).is("deleted_at", null).order("updated_at", { ascending: false }).range(0, 999);
+  const { data: briefs } = await db.from("art_briefs").select("id, title, state, updated_at, approved_file_id").eq("client_id", clientId).is("deleted_at", null).or("source.is.null,source.neq.planner").order("updated_at", { ascending: false }).range(0, 999);
   const ids = ((briefs || []) as any[]).map(b => b.id);
   if (!ids.length) return [];
   const [{ data: files }, { data: comments }] = await Promise.all([

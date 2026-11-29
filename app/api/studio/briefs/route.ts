@@ -33,6 +33,7 @@ export async function GET(req: NextRequest) {
     .eq("clients.company_id", company.id)
     .is("client_aborted_at", null)
     .is("deleted_at", null)
+    .or("source.is.null,source.neq.planner")   // a Planner card's folder (mig 225) isn't a Studio request
     .order("updated_at", { ascending: false });
   const list = (briefs || []) as any[];
   const ids = list.map(b => b.id);

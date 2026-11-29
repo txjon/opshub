@@ -45,6 +45,7 @@ export async function loadInbox(sb: any, companyId: string): Promise<InboxItem[]
       .eq("company_id", companyId)
       .is("client_aborted_at", null).is("deleted_at", null)
       .not("state", "in", "(killed,shelved)")
+      .or("source.is.null,source.neq.planner")   // a Planner card's folder (mig 225) asks nothing of anyone
       .then((r: any) => (r.data || []) as any[]),
     sb.from("inbox_cleared").select("key").eq("company_id", companyId)
       .then((r: any) => new Set(((r.data || []) as any[]).map(x => x.key))),

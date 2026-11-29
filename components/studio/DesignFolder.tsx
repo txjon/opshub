@@ -1,0 +1,319 @@
+"use client";
+// A CARD'S FOLDER (the Studio rebuild, step 1, Nov 29 2026; mockup artifact
+// 5HaiWWMxkTszDg2SJnEA3r). Two rows and drag between them, no toggles:
+//   Working files — the design's PSDs, mockups, references, designer rounds.
+//                   HPD and the designer only.
+//   On the board  — exactly the cards the client sees from this design.
+// Drag working files down onto "+ Add to the board" = new cards (drafts until
+// the publish); onto a card = swap its mockup (the client sees it after the
+// publish). Files from the desktop: onto the working files, or onto a card
+// (a picture swaps it, anything else files itself). On a phone: tap files to
+// pick them, then tap + or a card. Server: api/studio/line-sheets/[id]/folder
+// (the design) and ../items (cards, the one card path).
+import { useEffect, useRef, useState } from "react";
+// @ts-ignore — plain-JS lib, no declarations
+import { uploadToDrive } from "@/lib/drive-upload-client";
+import { LS as C } from "@/components/LineSheetView";
+import { useConfirm } from "@/components/useConfirm";
+import { noteIsStale } from "@/lib/line-sheets";
+
+type WFile = { id: string; name: string; mime: string | null; driveId: string; picture: string | null; who: "hpd" | "designer" | "client"; at: string };
+type Folder = { design: { id: string; title: string | null } | null; files: WFile[]; cardIds: string[] };
+const thumb = (id: string, size = 400) => `/api/files/thumbnail?id=${encodeURIComponent(id)}&thumb=1&size=${size}`;
+const WHO: Record<WFile["who"], string> = { hpd: "HPD", designer: "Designer", client: "Client" };
+const isPicture = (f: File) => f.type.startsWith("image/") && f.type !== "image/svg+xml";
+const ext = (name: string) => (name.split(".").pop() || "file").toUpperCase().slice(0, 4);
+
+export function DesignFolder({ sheetId, cardId, items, clientName, archived, numberOf, onClose, onChanged }: {
+  sheetId: string;
+  cardId: string;                       // the card it was opened from: the folder's address
+  items: any[];                         // the sheet's cards (the page's, kept fresh by onChanged)
+  clientName: string;
+  archived: boolean;
+  numberOf: (it: any) => string | null;
+  onClose: () => void;
+  onChanged: () => Promise<void> | void;
+}) {
+  const [folder, setFolder] = useState<Folder | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);          // working file ids, tap order
+  const [busy, setBusy] = useState("");                         // what's happening, in words
+  const [err, setErr] = useState("");
+  const [over, setOver] = useState<string | null>(null);        // the drop target under a drag
+  const [bringing, setBringing] = useState(false);              // the "bring in a card" picker
+  const [title, setTitle] = useState("");
+  const [confirm, confirmEl] = useConfirm();
+  const fileIn = useRef<HTMLInputElement | null>(null);
+  const fileTarget = useRef<string | null>(null);               // null = working files, else a card to swap
+  const api = `/api/studio/line-sheets/${sheetId}`;
+
+  const load = async () => {
+    const j = await fetch(`${api}/folder?card=${encodeURIComponent(cardId)}`).then(r => r.json()).catch(() => ({ error: "Couldn't open the folder" }));
+    if (j.error) { setErr(j.error); return; }
+    setFolder(j); setTitle(j.design?.title || "");
+    setPicked(p => p.filter(id => (j.files as WFile[]).some(f => f.id === id)));
+  };
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [cardId]);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy && !bringing) onClose(); };
+    window.addEventListener("keydown", esc);
+    const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", esc); document.body.style.overflow = prev; };
+  }, [busy, bringing, onClose]);
+
+  const anchor = items.find(i => i.id === cardId);
+  const cards = (folder?.cardIds || [cardId]).map(id => items.find(i => i.id === id)).filter((i: any) => i && !i.dropped) as any[];
+  const files = folder?.files || [];
+  const name = folder?.design?.title || anchor?.name || "Untitled";
+  const post = async (body: any) => {
+    const r = await fetch(`${api}/folder`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ card: cardId, ...body }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
+    if (r.error) throw new Error(r.error);
+    return r;
+  };
+  const patchItem = async (body: any) => {
+    const r = await fetch(`${api}/items`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(x => x.json()).catch(() => ({ error: "That didn't save" }));
+    if (r.error) throw new Error(r.error);
+    return r;
+  };
+  // one action at a time, its words on screen, errors shown, everything fresh after
+  async function run(words: string, fn: () => Promise<void>) {
+    if (busy) return;
+    setBusy(words); setErr("");
+    try { await fn(); } catch (e: any) { setErr(e?.message || "Something went wrong"); }
+    finally { await load(); await onChanged(); setBusy(""); }
+  }
+
+  // desktop files → Drive → working files; returns the new rows' pictures
+  async function uploadFiles(list: File[]): Promise<{ driveId: string; name: string; picture: boolean }[]> {
+    const out: { driveId: string; name: string; picture: boolean }[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      setBusy(list.length > 1 ? `Uploading ${i + 1} of ${list.length}…` : "Uploading…");
+      const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", itemId: null, clientName: clientName || "Studio", projectTitle: "Studio", itemName: name, onProgress: undefined });
+      await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } });
+      out.push({ driveId: up.fileId, name: f.name, picture: isPicture(f) });
+    }
+    return out;
+  }
+  const addWorking = (list: File[]) => run("Uploading…", async () => { await uploadFiles(list); });
+
+  // working files → new board cards (drafts until the publish)
+  const toBoard = (ids: string[]) => run("Adding to the board…", async () => {
+    const chosen = ids.map(id => files.find(f => f.id === id)).filter(Boolean) as WFile[];
+    const showable = chosen.filter(f => f.picture);
+    if (!showable.length) throw new Error(chosen.length ? "Those files have no picture to show. Drag a PNG or JPG." : "Pick a working file first");
+    // the cards belong to this design: a lone card's folder becomes one now
+    const design = folder?.design?.id || (await post({ title: name })).design;
+    const r = await fetch(`${api}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ briefId: design, images: showable.map(f => ({ driveId: f.picture, name: f.name })) }) }).then(x => x.json()).catch(() => ({ error: "Couldn't add to the board" }));
+    if (r.error) throw new Error(r.error);
+    setPicked([]);
+    if (showable.length < chosen.length) setErr(`${chosen.length - showable.length} had no picture to show and stayed in working files`);
+  });
+  // a working file → a card's mockup (the client sees it after the publish)
+  const swap = (card: any, fileId: string) => run("Swapping…", async () => {
+    const f = files.find(x => x.id === fileId);
+    if (!f?.picture) throw new Error("That file has no picture to show. Drag a PNG or JPG.");
+    if (!(card.images || []).length) throw new Error("That card has no picture to swap");
+    await patchItem({ id: card.id, replaceImage: { at: 0, driveId: f.picture, name: f.name } });
+    setPicked([]);
+  });
+  // desktop files dropped on a card: the first picture swaps it, the rest file themselves
+  const dropOnCard = (card: any, list: File[]) => run("Uploading…", async () => {
+    const up = await uploadFiles(list);
+    const pic = up.find(u => u.picture);
+    if (pic && (card.images || []).length) { setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.driveId, name: pic.name } }); }
+  });
+  const takeOff = async (card: any) => {
+    const published = card.added_in != null;
+    if (!await confirm({ title: `Take ${card.name || "this card"} off the board?`, message: published ? "It leaves the client's Planner now (kept in history). Its files stay in Working files." : "It was never published, so it just goes. Its files stay in Working files.", confirmLabel: "Take it off", confirmColor: C.red })) return;
+    run("Taking it off…", async () => {
+      if (published) await patchItem({ id: card.id, drop: true });
+      else {
+        const r = await fetch(`${api}/items`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: card.id }) }).then(x => x.json());
+        if (r.error) throw new Error(r.error);
+      }
+    });
+  };
+  const removeFile = async (f: WFile) => {
+    if (!await confirm({ title: `Delete ${f.name}?`, message: "It leaves this folder. A card already showing it keeps its picture.", confirmLabel: "Delete", confirmColor: C.red })) return;
+    run("Deleting…", async () => { await post({ removeFile: f.id }); });
+  };
+  const saveTitle = () => { const t = title.trim(); if (t && t !== name) run("Saving…", async () => { await post({ title: t }); }); else setTitle(folder?.design?.title || ""); };
+  const togglePick = (id: string) => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+
+  // drag plumbing: working files carry their ids; desktop files carry Files
+  const WORK = "application/x-opshub-work";
+  const has = (e: React.DragEvent, t: string) => Array.from(e.dataTransfer.types).includes(t);
+  const zone = (key: string, onWork: ((ids: string[]) => void) | null, onFiles: ((l: File[]) => void) | null) => ({
+    onDragOver: (e: React.DragEvent) => { if ((onWork && has(e, WORK)) || (onFiles && has(e, "Files"))) { e.preventDefault(); e.stopPropagation(); setOver(key); } },
+    onDragLeave: (e: React.DragEvent) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver(o => o === key ? null : o); },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault(); e.stopPropagation(); setOver(null);
+      if (archived) return;
+      const ids = e.dataTransfer.getData(WORK);
+      if (ids && onWork) onWork(ids.split(",").filter(Boolean));
+      else if (e.dataTransfer.files.length && onFiles) onFiles(Array.from(e.dataTransfer.files));
+    },
+  });
+
+  const others = items.filter(i => !i.dropped && !cards.some(c => c.id === i.id));
+  const asks = cards.filter(c => c.client_note && !noteIsStale(c));
+  const label: React.CSSProperties = { fontSize: 11.5, fontWeight: 900, letterSpacing: "0.12em", textTransform: "uppercase", color: C.text };
+  const sub: React.CSSProperties = { fontSize: 12, color: C.faint };
+  const status = (c: any) => {
+    const waiting = c.added_in == null ? "New · shows after you publish" : (c.images || []).some((im: any) => im.replaces) ? "Swapped · shows after you publish" : null;
+    if (waiting) return [waiting, true] as const;
+    const v = c.client_verdict;
+    return [v === "asis" ? "As is" : v === "change" ? "Change asked" : v === "pass" ? "Passed" : v === "liked" ? "Liked" : "No answer yet", v === "change"] as const;
+  };
+
+  return (
+    <div onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}
+      style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.65)", display: "flex", justifyContent: "flex-end" }}>
+      {confirmEl}
+      <div role="dialog" aria-modal="true" aria-label={`${name} folder`} {...zone("drawer", null, archived ? null : addWorking)}
+        style={{ width: "min(800px, 100%)", height: "100%", overflowY: "auto", background: C.panel, borderLeft: `1px solid ${C.line}`, padding: "20px 20px calc(36px + env(safe-area-inset-bottom, 0px))", boxSizing: "border-box", fontFamily: C.font, color: C.text }}>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "0.14em", textTransform: "uppercase", color: C.faint }}>{clientName} · Folder</div>
+            <input value={title || name} onChange={e => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+              disabled={archived} aria-label="Folder name" maxLength={140}
+              style={{ display: "block", width: "100%", marginTop: 4, background: "transparent", border: "none", borderBottom: `1px dotted ${C.faint}`, outline: "none", color: C.text, fontFamily: C.font, fontSize: "clamp(22px,4vw,30px)", fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.02em", padding: "2px 0" }} />
+          </div>
+          <button onClick={onClose} disabled={!!busy} aria-label="Close" style={{ width: 40, height: 40, borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontSize: 20, cursor: "pointer", flex: "none" }}>×</button>
+        </div>
+
+        {(busy || err) && (
+          <div role={err ? "alert" : "status"} style={{ marginTop: 14, padding: "9px 12px", borderRadius: 10, fontSize: 13, border: `1px solid ${err ? C.red : C.line}`, background: C.surface, color: C.text }}>
+            {err || busy}{err && <button onClick={() => setErr("")} style={{ marginLeft: 10, background: "none", border: "none", color: C.faint, cursor: "pointer", fontFamily: C.font }}>Dismiss</button>}
+          </div>
+        )}
+
+        {/* the client's asks on these cards, said on the card, worked here */}
+        {asks.length > 0 && (
+          <div style={{ display: "grid", gap: 8, marginTop: 16 }}>
+            {asks.map(c => (
+              <div key={c.id} style={{ borderLeft: `3px solid ${C.amber}`, background: C.surface, padding: "9px 12px", borderRadius: "0 10px 10px 0", fontSize: 13.5, lineHeight: 1.4 }}>
+                <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: C.amber, marginBottom: 2 }}>{clientName} on {numberOf(c) ? `#${numberOf(c)} ` : ""}{c.name || "this card"}</div>
+                {c.client_note}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* WORKING FILES */}
+        <div style={{ marginTop: 22 }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+            <span style={label}>Working files</span><span style={sub}>HPD and the designer only. Tap to pick, drag to the board.</span>
+          </div>
+          <input ref={fileIn} type="file" multiple style={{ display: "none" }} onChange={e => {
+            const list = Array.from(e.target.files || []); e.target.value = "";
+            const target = fileTarget.current; fileTarget.current = null;
+            if (!list.length) return;
+            const card = target ? cards.find(c => c.id === target) : null;
+            if (card) dropOnCard(card, list); else addWorking(list);
+          }} />
+          <div {...zone("work", null, archived ? null : addWorking)}
+            style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(104px, 1fr))", gap: 10, padding: 12, borderRadius: 14, background: C.bg, border: `1.5px dashed ${over === "work" ? C.amber : C.line}` }}>
+            {files.map(f => {
+              const on = picked.includes(f.id);
+              return (
+                <div key={f.id} style={{ position: "relative", minWidth: 0 }}>
+                  <button draggable={!archived} onDragStart={e => { const ids = on ? picked : [f.id]; if (!on) setPicked([f.id]); e.dataTransfer.setData(WORK, ids.join(",")); e.dataTransfer.effectAllowed = "copy"; }}
+                    onClick={() => togglePick(f.id)} aria-pressed={on} title={f.name}
+                    style={{ position: "relative", display: "block", width: "100%", aspectRatio: "1", padding: 0, borderRadius: 10, overflow: "hidden", cursor: "grab", background: "#f3f2ee", border: `2.5px solid ${on ? C.amber : "transparent"}` }}>
+                    {f.picture
+                      ? <img src={thumb(f.picture)} alt="" draggable={false} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                      : <span style={{ fontFamily: C.mono, fontSize: 14, fontWeight: 700, color: "#555" }}>{ext(f.name)}</span>}
+                    {on && <span style={{ position: "absolute", top: 6, left: 6, width: 22, height: 22, borderRadius: 999, background: C.amber, color: C.bg, fontSize: 13, fontWeight: 900, display: "grid", placeItems: "center" }}>✓</span>}
+                    <span style={{ position: "absolute", left: 0, right: 0, bottom: 0, background: "rgba(10,10,10,.82)", color: "#fff", fontSize: 9.5, fontWeight: 700, padding: "3px 6px", textAlign: "left", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{WHO[f.who]} · {f.name}</span>
+                  </button>
+                  {!archived && <button onClick={() => removeFile(f)} aria-label={`Delete ${f.name}`} title="Delete" style={{ position: "absolute", top: 5, right: 5, width: 22, height: 22, borderRadius: 999, border: "none", background: "rgba(10,10,10,.8)", color: "#fff", fontSize: 13, cursor: "pointer", lineHeight: 1 }}>×</button>}
+                </div>
+              );
+            })}
+            {!archived && (
+              <button onClick={() => { fileTarget.current = null; fileIn.current?.click(); }} aria-label="Add working files"
+                style={{ aspectRatio: "1", borderRadius: 10, border: `1.5px dashed ${C.line}`, background: "transparent", color: C.dim, cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, fontFamily: C.font }}>
+                <span style={{ fontSize: 26, lineHeight: 1 }}>+</span><span style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase" }}>Add files</span>
+              </button>
+            )}
+          </div>
+          {!files.length && <div style={{ ...sub, marginTop: 8 }}>Drop PSDs, mockups and references anywhere on this panel.</div>}
+        </div>
+
+        <div style={{ textAlign: "center", fontSize: 12, color: picked.length ? C.amber : C.faint, margin: "14px 0 0", fontWeight: picked.length ? 700 : 400 }}>
+          {picked.length ? `${picked.length} picked. Drag them down, tap + Add to the board, or tap a card to swap its mockup.` : "↓ Drag down to show the client ↓"}
+        </div>
+
+        {/* ON THE BOARD */}
+        <div style={{ marginTop: 14 }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+            <span style={label}>On {clientName}&rsquo;s board</span><span style={sub}>Exactly what the client sees, one card each.</span>
+            {!archived && <button onClick={() => setBringing(true)} disabled={!!busy} style={{ marginLeft: "auto", background: "none", border: "none", borderBottom: `1px dotted ${C.dim}`, color: C.dim, fontFamily: C.font, fontSize: 12, fontWeight: 700, cursor: "pointer", padding: 0 }}>Bring in a card</button>}
+          </div>
+          <div {...zone("board", archived ? null : toBoard, null)}
+            style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 12, padding: 12, borderRadius: 14, background: C.surface, border: `1.5px solid ${over === "board" ? C.amber : C.line2}` }}>
+            {cards.map(c => {
+              const [w, hot] = status(c);
+              const face = c.images?.[0]?.driveId;
+              return (
+                <div key={c.id} {...zone(`card:${c.id}`, archived ? null : ids => swap(c, ids[0]), archived ? null : l => dropOnCard(c, l))}
+                  onClick={() => { if (picked.length === 1 && !archived) swap(c, picked[0]); else if (picked.length > 1) setErr("Pick one file to swap a card's mockup"); }}
+                  style={{ position: "relative", minWidth: 0, background: C.panel, borderRadius: 12, overflow: "hidden", border: `2px solid ${over === `card:${c.id}` ? C.amber : C.line2}`, cursor: picked.length === 1 ? "copy" : "default" }}>
+                  <div style={{ aspectRatio: "1", background: "#fff" }}>{face && <img src={thumb(face)} alt="" draggable={false} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />}</div>
+                  {!archived && <button onClick={e => { e.stopPropagation(); takeOff(c); }} aria-label={`Take ${c.name || "this card"} off the board`} title="Take off the board" style={{ position: "absolute", top: 6, right: 6, width: 24, height: 24, borderRadius: 999, border: "none", background: "rgba(10,10,10,.82)", color: "#fff", fontSize: 14, cursor: "pointer", lineHeight: 1 }}>×</button>}
+                  <div style={{ padding: "8px 9px 10px" }}>
+                    {numberOf(c) && <div style={{ fontFamily: C.mono, fontSize: 10.5, color: C.faint }}>#{numberOf(c)}</div>}
+                    <div title={c.name || undefined} style={{ fontSize: 12.5, fontWeight: 800, lineHeight: 1.2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name || "Untitled"}</div>
+                    <div style={{ fontSize: 11, marginTop: 4, color: hot ? C.amber : C.dim, fontWeight: hot ? 700 : 400 }}>{w}</div>
+                  </div>
+                </div>
+              );
+            })}
+            {!archived && (
+              <button onClick={() => toBoard(picked)} disabled={!!busy}
+                style={{ minHeight: 170, borderRadius: 12, border: `1.5px dashed ${picked.length ? C.amber : C.line}`, background: "transparent", color: picked.length ? C.amber : C.dim, cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, fontFamily: C.font, padding: 10, textAlign: "center" }}>
+                <span style={{ fontSize: 26, lineHeight: 1 }}>+</span>
+                <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase" }}>Add to the board</span>
+                <span style={{ fontSize: 11 }}>Drop working files here</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* bring another card in as a variant of this design (tap again to send it back out) */}
+        {bringing && (
+          <div onClick={e => { if (e.target === e.currentTarget) setBringing(false); }} style={{ position: "fixed", inset: 0, zIndex: 310, background: "rgba(0,0,0,.7)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+            <div role="dialog" aria-label="Bring in a card" style={{ width: "min(760px, 100%)", maxHeight: "86vh", overflowY: "auto", background: C.panel, border: `1px solid ${C.line}`, borderRadius: 16, padding: 18, boxSizing: "border-box" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+                <span style={{ ...label, fontSize: 14 }}>Bring in a card</span>
+                <button onClick={() => setBringing(false)} aria-label="Close" style={{ marginLeft: "auto", width: 34, height: 34, borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontSize: 18, cursor: "pointer" }}>×</button>
+              </div>
+              <div style={{ ...sub, marginBottom: 14 }}>Tap a card to make it a variant of {name}. It shares this folder&rsquo;s working files. Tap a card in this folder to send it back out.</div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))", gap: 10 }}>
+                {[...cards.filter(c => c.id !== cardId), ...others].map(c => {
+                  const inside = cards.some(x => x.id === c.id);
+                  return (
+                    <button key={c.id} disabled={!!busy} onClick={() => run(inside ? "Sending it out…" : "Bringing it in…", async () => {
+                      if (inside) {
+                        const r = await fetch(`${api}/folder`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ card: c.id, leave: true }) }).then(x => x.json());
+                        if (r.error) throw new Error(r.error);
+                      } else await post({ join: c.id });
+                    })}
+                      style={{ padding: 0, borderRadius: 10, overflow: "hidden", background: C.surface, border: `2px solid ${inside ? C.amber : C.line2}`, cursor: "pointer", textAlign: "left", color: C.text, fontFamily: C.font, minWidth: 0 }}>
+                      <div style={{ aspectRatio: "1", background: "#fff" }}>{c.images?.[0]?.driveId && <img src={thumb(c.images[0].driveId, 300)} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />}</div>
+                      <div style={{ padding: "6px 8px 8px" }}>
+                        <div style={{ fontSize: 11.5, fontWeight: 800, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{numberOf(c) ? `#${numberOf(c)} ` : ""}{c.name || "Untitled"}</div>
+                        <div style={{ fontSize: 10.5, color: inside ? C.amber : C.faint, fontWeight: inside ? 700 : 400, marginTop: 2 }}>{inside ? "✓ In this folder" : c.brief_id ? "In another folder" : "On its own"}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -9,10 +9,12 @@ export const dynamic = "force-dynamic";
 
 // Items on a sheet: one list of concepts, ordered by sort (shelves retired
 // Nov 26 2026).
-// POST  → { images: [{driveId, name}] } register uploads: one new item per
+// POST  → { images: [{driveId, name}], briefId? } register uploads: one new item per
 //         image (grouping happens after, like sorting the desktop folder).
 //         Before the first publish they join the end of the list (the sheet
 //         is being laid out in order); after it, the top, where HPD sees them.
+//         briefId = the design folder they come from (mig 225: a working
+//         file dragged onto the board becomes a card of that design).
 // PATCH → { id, name?, sort?, images?, drop?, restore?, mergeFrom?,
 //           replaceImage?, verdict?, note? } note alone = reword the note.
 //         mergeFrom = another item id
@@ -66,7 +68,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const { data } = await db.from("line_sheet_items").select("added_in, sort").eq("id", b.splitFrom).eq("sheet_id", params.id).maybeSingle();
     from = data;
   }
-  const { data: sheetRow } = await db.from("line_sheets").select("current_version").eq("id", params.id).maybeSingle();
+  const { data: sheetRow } = await db.from("line_sheets").select("current_version, client_id").eq("id", params.id).maybeSingle();
+  // a card's design must be this client's
+  let briefId: string | null = null;
+  if (b.briefId) {
+    const { data: brief } = await db.from("art_briefs").select("id, client_id").eq("id", String(b.briefId)).maybeSingle();
+    if (!brief || (brief as any).client_id !== (sheetRow as any)?.client_id) return NextResponse.json({ error: "That folder isn't this client's" }, { status: 400 });
+    briefId = (brief as any).id;
+  }
   const live = ((sheetRow as any)?.current_version || 0) > 0;
   const { data: edge } = await db.from("line_sheet_items").select("sort").eq("sheet_id", params.id).order("sort", { ascending: !from && live }).limit(1).maybeSingle();
   const edgeSort = Number((edge as any)?.sort) || 0;
@@ -87,6 +96,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     // a split keeps a pending Replace's stand-in, so the client still sees a picture
     images: [{ id: newImageId(), driveId: String(i.driveId), name: i.name || null, ...(Number(i.size) > 0 ? { size: Number(i.size) } : {}), ...(from && i.replaces?.driveId ? { replaces: { driveId: String(i.replaces.driveId), name: i.replaces.name || null, ...(i.replaces.fromClient ? { fromClient: true } : {}) } } : {}), ...(from && i.fromClient ? { fromClient: true } : {}) }],
     ...(from?.added_in != null ? { added_in: from.added_in, item_no: nextNo++ } : {}),
+    ...(briefId ? { brief_id: briefId } : {}),
   }));
   const { data, error } = await db.from("line_sheet_items").insert(rows as never).select("*");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

@@ -12,6 +12,7 @@ import { layoutNumbering, noteIsStale, askedAgain, badgeFor } from "@/lib/line-s
 import { LineSheetView, LS, type ViewItem, type SaveBody, type ViewRelease } from "@/components/LineSheetView";
 import { VerdictRow } from "@/components/LineSheetVerdicts";
 import { StudioImportPicker } from "@/components/StudioImportPicker";
+import { DesignFolder } from "@/components/studio/DesignFolder";
 
 // THE LINE SHEET BUILDER (mig 190, selection-first rework Oct 1; one list of
 // concepts + verdicts Nov 26 2026). Everything lands in Concepts; the
@@ -38,6 +39,12 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
   const [menuOpen, setMenuOpen] = useState(false);   // ⋯ Archive / Delete
   const [fromStudio, setFromStudio] = useState(false);  // the one-time Studio → board picker
   const [dragging, setDragging] = useState(false);   // files over the page → drop overlay
+  // A CARD'S FOLDER (Studio rebuild step 1, Nov 29): its design's working
+  // files and the cards that show it (components/studio/DesignFolder). While
+  // it's open, files dropped on the page are the folder's, not new cards.
+  const [folderFor, setFolderFor] = useState<string | null>(null);
+  const folderOpen = useRef(false);
+  useEffect(() => { folderOpen.current = !!folderFor; }, [folderFor]);
   // DRAG TO REORDER (Nov 2026). Reorder ONLY: a card dropped on a card never
   // merges (that's what killed drag in the Oct 1 rework); pairing stays in the
   // selection bar. Drag starts after 8px of movement (mouse) or a 250ms hold
@@ -185,13 +192,13 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
     const off = () => { if (timer) clearTimeout(timer); timer = null; setDragging(false); };
     const over = (e: DragEvent) => {
-      if (!isFiles(e)) return;
+      if (!isFiles(e) || folderOpen.current) return;
       e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
       setDragging(true);
       if (timer) clearTimeout(timer);
       timer = setTimeout(off, 500);   // spec allows ~550ms gaps when the pointer is still
     };
-    const drop = (e: DragEvent) => { off(); if (e.dataTransfer?.files?.length) { e.preventDefault(); enqueue(e.dataTransfer.files); } };
+    const drop = (e: DragEvent) => { off(); if (folderOpen.current) { e.preventDefault(); return; } if (e.dataTransfer?.files?.length) { e.preventDefault(); enqueue(e.dataTransfer.files); } };
     window.addEventListener("dragover", over); window.addEventListener("drop", drop); window.addEventListener("dragend", off);
     return () => {
       if (timer) clearTimeout(timer);
@@ -206,7 +213,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
   const dropped: any[] = data.items.filter((i: any) => i.dropped);
   // The verdicts get their own groups, here AND in the hub (mig 215). An
   // item keeps its place in the one list, so ↩ puts it straight back in
-  // Concepts where it was. Only Concepts is a drag list.
+  // Concepts where it was. Every group is a drag list (arranged inside).
   const goodToGo = items.filter(i => i.client_verdict === "asis");
   const changes = items.filter(i => i.client_verdict === "change");
   const liked = items.filter(i => i.client_verdict === "liked");
@@ -350,9 +357,9 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     await load();
   }
 
-  // Drag reorders Concepts. The WHOLE list is renumbered, cards in the other
-  // groups included in their slots, so a card sent back to Concepts returns
-  // where it was, not to the front.
+  // Drag arranges inside a group (any group, Nov 29). The WHOLE list is
+  // renumbered, cards in the other groups included in their slots, so a card
+  // that changes group keeps its place relative to its neighbours.
   function onDragStart(e: DragStartEvent) {
     if (busy) return;
     setDragId(String(e.active.id));
@@ -417,6 +424,8 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     const it = raw.get(v.id); const imgs = it?.images || [];
     if (!it || !imgs.length) return null;
     return (<>
+      {/* ▤ its folder: working files, variants, swaps */}
+      <button {...stop} onClick={e => { e.stopPropagation(); setFolderFor(it.id); }} title="Open its folder" aria-label="Open its folder" className="lsx-tool" style={{ ...tool, right: 72, fontSize: 12 }}>▤</button>
       {/* ↻ Replace: swap the mockup in place (a front/back pair asks which) */}
       {!sheet.archived_at && <button {...stop} onClick={e => { e.stopPropagation(); if (imgs.length === 1) startReplace(it, 0); else setPickSide(pickSide === it.id ? null : it.id); }}
         disabled={replacing.includes(it.id)} title={imgs.length === 1 ? "Replace this mockup" : "Replace one of these mockups"} aria-label="Replace mockup"
@@ -455,6 +464,10 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         </div>
       )}
 
+      {folderFor && items.some(i => i.id === folderFor) && (
+        <DesignFolder sheetId={params.id} cardId={folderFor} items={data.items} clientName={sheet.clients?.name || "Client"} archived={!!sheet.archived_at}
+          numberOf={noOf} onClose={() => setFolderFor(null)} onChanged={load} />
+      )}
       {fromStudio && <StudioImportPicker sheetId={params.id} onClose={() => { setFromStudio(false); load(); }} onDone={() => { setFromStudio(false); load(); }} />}
 
       {/* ── LOCKED UPLOAD OVERLAY — owns the screen until the batch is in ── */}
@@ -558,9 +571,11 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
           const onOrder = ordered.has(v.id) && order?.job ? order.job.job_number : null;
           // shared from their hub (Share something), not HPD's art
           const shared = (raw.get(v.id)?.images || []).some((im: any) => im.fromClient);
-          return inRels.length || onOrder || shared ? <div style={{ marginTop: 6, fontSize: 9.5, fontFamily: LS.mono, color: LS.faint, lineHeight: 1.4 }}>{[shared ? "shared by the client" : "", inRels.length ? `in ${inRels.join(", ")}` : "", onOrder ? `on ${onOrder}` : ""].filter(Boolean).join(" · ")}</div> : null;
+          // a variant: how many cards share its folder
+          const bid = raw.get(v.id)?.brief_id, kin = bid ? items.filter(i => i.brief_id === bid).length : 0;
+          return inRels.length || onOrder || shared || kin > 1 ? <div style={{ marginTop: 6, fontSize: 9.5, fontFamily: LS.mono, color: LS.faint, lineHeight: 1.4 }}>{[kin > 1 ? `▤ ${kin} in its folder` : "", shared ? "shared by the client" : "", inRels.length ? `in ${inRels.join(", ")}` : "", onOrder ? `on ${onOrder}` : ""].filter(Boolean).join(" · ")}</div> : null;
         },
-        concepts: (list, card) => (
+        arrange: (list, card) => (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onDragStart} onDragEnd={e => onDragEnd(e, list.map(i => i.id))} onDragCancel={() => { setDragId(null); load(); }}>
             <SortableContext items={list.map(i => i.id)} strategy={rectSortingStrategy}>
               {list.map(it => <SortableCard key={it.id} id={it.id} disabled={busy || !!sheet.archived_at} riding={!!dragId && dragId !== it.id && movingWith(dragId, list.map(i => i.id)).includes(it.id)}>{h => card(it, h)}</SortableCard>)}
@@ -626,7 +641,8 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         return (
           <div ref={barRef} role="dialog" aria-label={`${selected.length} selected`} style={{ position: "fixed", ...(barAt ? { left: barAt.left, top: barAt.top } : { left: "50%", transform: "translateX(-50%)", bottom: 16 }), zIndex: 250, width: "min(460px, calc(100vw - 32px))", boxSizing: "border-box", background: "#161616", border: `1px solid ${H.line}`, borderRadius: 16, boxShadow: "0 18px 50px rgba(0,0,0,.6)", padding: "12px 14px 10px" }}>
             <div style={{ display: "flex", alignItems: "center", marginBottom: 10 }}>
-              <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: H.text }}>{one ? (one.name || (noOf(one) ? `#${noOf(one)}` : "1 selected")) : `${selected.length} selected`}</span>
+              <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: H.text, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{one ? (one.name || (noOf(one) ? `#${noOf(one)}` : "1 selected")) : `${selected.length} selected`}</span>
+              {one && <button onClick={() => { setFolderFor(one.id); setSelected([]); }} style={{ marginLeft: 12, flex: "none", background: H.text, color: H.ink, border: "none", borderRadius: 999, padding: "6px 12px", fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font }}>Open folder</button>}
               <button onClick={close} aria-label="Close" title="Close (deselect)" style={{ marginLeft: "auto", background: "none", border: "none", color: H.faint, fontSize: 16, lineHeight: 1, cursor: "pointer", padding: 4 }}>✕</button>
             </div>
             {!sheet.archived_at && (changeNote !== null ? (
