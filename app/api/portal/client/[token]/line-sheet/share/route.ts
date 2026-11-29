@@ -20,7 +20,7 @@ const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.e
 // keyed by the client id too: two clients with the same name never share a folder
 const folder = (c: { id: string; name: string }) => ["Planner", `${c.name || "Client"} ${String(c.id).slice(0, 8)}`, "Shared"];
 // pictures and PDFs; never SVG (it can carry script and is served inline)
-const OK_TYPE = (m: string) => (m.startsWith("image/") && m !== "image/svg+xml") || m === "application/pdf";
+const OK_TYPE = (raw: string) => { const m = String(raw || "").split(";")[0].trim().toLowerCase(); return (m.startsWith("image/") && m !== "image/svg+xml") || m === "application/pdf"; };
 
 export async function POST(req: NextRequest, { params }: { params: { token: string } }) {
   try {
