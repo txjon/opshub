@@ -19,9 +19,10 @@ export async function GET(req: NextRequest) {
   if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const db = admin();
   const stamp = new Date().toISOString();
-  // a bounded batch, oldest first (the rest roll to the next run), then
+  // a bounded batch (100: the ids ride in the URL), oldest first (the rest
+  // roll to the next run), then
   // claimed only if still unclaimed
-  const { data: next, error: pickErr } = await db.from("planner_events").select("id").is("emailed_at", null).order("at").limit(500);
+  const { data: next, error: pickErr } = await db.from("planner_events").select("id").is("emailed_at", null).order("at").limit(100);
   if (pickErr) return NextResponse.json({ error: pickErr.message }, { status: 500 });
   if (!next?.length) return NextResponse.json({ sent: false, events: 0 });
   const { data, error } = await db.from("planner_events").update({ emailed_at: stamp } as never)
