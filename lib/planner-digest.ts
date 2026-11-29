@@ -5,7 +5,7 @@
 //   into a release → change asked (his words) → shared → the other answers.
 // A card's events since the last digest fold into one row: answers show
 // where they went ("As is → Pass"); a flip that lands back where it started
-// says nothing.
+// says nothing, and a plain Pass is left out.
 import { publishedFace, publishedImageIds, type SheetImage } from "@/lib/line-sheets";
 
 type Db = any;
@@ -44,7 +44,10 @@ function fold(events: EventRow[], card: Card | null, releases: Map<string, strin
   const answers = events.filter(e => e.kind === "verdict");
   if (answers.length) {
     const from = answers[0].from_verdict, to = answers[answers.length - 1].to_verdict;
-    if (from !== to) {
+    // a Pass isn't work to be called to (Jon, Nov 29), nor is taking one
+    // back; pulling an approval (As is → Pass) still is
+    const passOnly = (to === "pass" && from !== "asis") || (from === "pass" && to === null);
+    if (from !== to && !passOnly) {
       lines.push(to ? (from ? `${word(from)} → ${word(to)}` : word(to)) : `Took back ${word(from)}`);
       rank = Math.min(rank, to === "change" ? 1 : 3);
     }
