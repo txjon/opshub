@@ -23,7 +23,16 @@ import WorkOrderBuilder from "@/components/studio/WorkOrderBuilder";
 
 type WFile = { id: string; name: string; mime: string | null; driveId: string; picture: string | null; who: "hpd" | "designer" | "client"; at: string };
 type Folder = { design: { id: string; title: string | null } | null; files: WFile[]; cardIds: string[] };
-const thumb = (id: string, size = 400) => `/api/files/thumbnail?id=${encodeURIComponent(id)}&thumb=1&size=${size}`;
+// 800 = the board's own size, so a card's picture comes from the browser's cache
+const thumb = (id: string, size = 800) => `/api/files/thumbnail?id=${encodeURIComponent(id)}&thumb=1&size=${size}`;
+// A thumbnail that loads at once (no lazy load inside the sliding panel) and
+// tries once more if Drive was slow; after that it says so, never a blank tile.
+function Thumb({ id, fit, size }: { id: string; fit: "cover" | "contain"; size?: number }) {
+  const [tries, setTries] = useState(0);
+  if (tries > 1) return <span style={{ display: "grid", placeItems: "center", width: "100%", height: "100%", fontSize: 10.5, color: "#888", fontFamily: C.font }}>No preview</span>;
+  return <img key={tries} src={thumb(id, size) + (tries ? "&retry=1" : "")} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setTries(t => t + 1)}
+    style={{ width: "100%", height: "100%", objectFit: fit, display: "block" }} />;
+}
 const WHO: Record<WFile["who"], string> = { hpd: "HPD", designer: "Designer", client: "Client" };
 // a card shows a flat picture: a PSD's preview is named as the PNG it is
 const flatName = (name: string) => name.replace(/\.(psd|psb|tiff?|ai|eps|pdf)$/i, ".png");
@@ -242,7 +251,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
                     onClick={() => togglePick(f.id)} aria-pressed={on} title={f.name}
                     style={{ position: "relative", display: "block", width: "100%", aspectRatio: "1", padding: 0, borderRadius: 10, overflow: "hidden", cursor: "grab", background: "#f3f2ee", border: `2.5px solid ${on ? C.amber : "transparent"}` }}>
                     {f.picture
-                      ? <img src={thumb(f.picture)} alt="" draggable={false} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                      ? <Thumb id={f.picture} fit="cover" />
                       : <span style={{ fontFamily: C.mono, fontSize: 14, fontWeight: 700, color: "#555" }}>{ext(f.name)}</span>}
                     {on && <span style={{ position: "absolute", top: 6, left: 6, width: 22, height: 22, borderRadius: 999, background: C.amber, color: C.bg, fontSize: 13, fontWeight: 900, display: "grid", placeItems: "center" }}>✓</span>}
                     <span style={{ position: "absolute", left: 0, right: 0, bottom: 0, background: "rgba(10,10,10,.82)", color: "#fff", fontSize: 9.5, fontWeight: 700, padding: "3px 6px", textAlign: "left", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{WHO[f.who]} · {f.name}</span>
@@ -280,7 +289,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
                 <div key={c.id} {...zone(`card:${c.id}`, archived ? null : ids => swap(c, ids[0]), archived ? null : l => dropOnCard(c, l))}
                   onClick={() => { if (picked.length === 1 && !archived) swap(c, picked[0]); else if (picked.length > 1) setErr("Pick one file to swap a card's mockup"); }}
                   style={{ position: "relative", minWidth: 0, background: C.panel, borderRadius: 12, overflow: "hidden", border: `2px solid ${over === `card:${c.id}` ? C.amber : C.line2}`, cursor: picked.length === 1 ? "copy" : "default" }}>
-                  <div style={{ aspectRatio: "1", background: "#fff" }}>{face && <img src={thumb(face)} alt="" draggable={false} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />}</div>
+                  <div style={{ aspectRatio: "1", background: "#fff" }}>{face && <Thumb id={face} fit="contain" />}</div>
                   {!archived && <button onClick={e => { e.stopPropagation(); takeOff(c); }} aria-label={`Take ${c.name || "this card"} off the board`} title="Take off the board" style={{ position: "absolute", top: 6, right: 6, width: 24, height: 24, borderRadius: 999, border: "none", background: "rgba(10,10,10,.82)", color: "#fff", fontSize: 14, cursor: "pointer", lineHeight: 1 }}>×</button>}
                   <div style={{ padding: "8px 9px 10px" }}>
                     {numberOf(c) && <div style={{ fontFamily: C.mono, fontSize: 10.5, color: C.faint }}>#{numberOf(c)}</div>}
@@ -341,7 +350,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
                       } else await post({ join: c.id });
                     })}
                       style={{ padding: 0, borderRadius: 10, overflow: "hidden", background: C.surface, border: `2px solid ${inside ? C.amber : C.line2}`, cursor: "pointer", textAlign: "left", color: C.text, fontFamily: C.font, minWidth: 0 }}>
-                      <div style={{ aspectRatio: "1", background: "#fff" }}>{c.images?.[0]?.driveId && <img src={thumb(c.images[0].driveId, 300)} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />}</div>
+                      <div style={{ aspectRatio: "1", background: "#fff" }}>{c.images?.[0]?.driveId && <Thumb id={c.images[0].driveId} fit="contain" />}</div>
                       <div style={{ padding: "6px 8px 8px" }}>
                         <div style={{ fontSize: 11.5, fontWeight: 800, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{numberOf(c) ? `#${numberOf(c)} ` : ""}{c.name || "Untitled"}</div>
                         <div style={{ fontSize: 10.5, color: inside ? C.amber : C.faint, fontWeight: inside ? 700 : 400, marginTop: 2 }}>{inside ? "✓ In this folder" : c.brief_id ? "In another folder" : "On its own"}</div>
