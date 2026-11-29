@@ -29,6 +29,7 @@ const thumb = (id: string, size = 800) => `/api/files/thumbnail?id=${encodeURICo
 // tries once more if Drive was slow; after that it says so, never a blank tile.
 function Thumb({ id, fit, size }: { id: string; fit: "cover" | "contain"; size?: number }) {
   const [tries, setTries] = useState(0);
+  useEffect(() => { setTries(0); }, [id]);   // a swapped picture gets fresh tries
   if (tries > 1) return <span style={{ display: "grid", placeItems: "center", width: "100%", height: "100%", fontSize: 10.5, color: "#888", fontFamily: C.font }}>No preview</span>;
   return <img key={tries} src={thumb(id, size) + (tries ? "&retry=1" : "")} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setTries(t => t + 1)}
     style={{ width: "100%", height: "100%", objectFit: fit, display: "block" }} />;
