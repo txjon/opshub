@@ -9,13 +9,17 @@
 // publish). Files from the desktop: onto the working files, or onto a card
 // (a picture swaps it, anything else files itself). On a phone: tap files to
 // pick them, then tap + or a card. Server: api/studio/line-sheets/[id]/folder
-// (the design) and ../items (cards, the one card path).
+// (the design) and ../items (cards, the one card path). Send to designer
+// opens the designer request (components/studio/WorkOrderBuilder) on this
+// design, its working files as the references; the board's current mockups
+// join the working files first, so the designer sees what the client saw.
 import { useEffect, useRef, useState } from "react";
 // @ts-ignore — plain-JS lib, no declarations
 import { uploadToDrive } from "@/lib/drive-upload-client";
 import { LS as C } from "@/components/LineSheetView";
 import { useConfirm } from "@/components/useConfirm";
 import { noteIsStale } from "@/lib/line-sheets";
+import WorkOrderBuilder from "@/components/studio/WorkOrderBuilder";
 
 type WFile = { id: string; name: string; mime: string | null; driveId: string; picture: string | null; who: "hpd" | "designer" | "client"; at: string };
 type Folder = { design: { id: string; title: string | null } | null; files: WFile[]; cardIds: string[] };
@@ -40,6 +44,8 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const [over, setOver] = useState<string | null>(null);        // the drop target under a drag
   const [bringing, setBringing] = useState(false);              // the "bring in a card" picker
   const [title, setTitle] = useState("");
+  const [request, setRequest] = useState<string | null>(null);  // the design id the designer request is open on
+  const [notice, setNotice] = useState("");
   const [confirm, confirmEl] = useConfirm();
   const fileIn = useRef<HTMLInputElement | null>(null);
   const fileTarget = useRef<string | null>(null);               // null = working files, else a card to swap
@@ -53,11 +59,11 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [cardId]);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy && !bringing) onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy && !bringing && !request) onClose(); };
     window.addEventListener("keydown", esc);
     const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
     return () => { window.removeEventListener("keydown", esc); document.body.style.overflow = prev; };
-  }, [busy, bringing, onClose]);
+  }, [busy, bringing, request, onClose]);
 
   const anchor = items.find(i => i.id === cardId);
   const cards = (folder?.cardIds || [cardId]).map(id => items.find(i => i.id === id)).filter((i: any) => i && !i.dropped) as any[];
@@ -140,6 +146,16 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     run("Deleting…", async () => { await post({ removeFile: f.id }); });
   };
   const saveTitle = () => { const t = title.trim(); if (t && t !== name) run("Saving…", async () => { await post({ title: t }); }); else setTitle(folder?.design?.title || ""); };
+  // the designer request: the design made if needed, the board's mockups in its files
+  const startRequest = () => run("Getting the request ready…", async () => {
+    const design = folder?.design?.id || (await post({ title: name })).design;
+    const have = new Set(files.flatMap(f => [f.driveId, f.picture]).filter(Boolean));
+    for (const c of cards) {
+      const face = c.images?.[0];
+      if (face?.driveId && !have.has(face.driveId)) { await post({ addFile: { driveId: face.driveId, name: face.name || `${c.name || "mockup"}.png`, mime: "image/png" } }); have.add(face.driveId); }
+    }
+    setRequest(design);
+  });
   const togglePick = (id: string) => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
 
   // drag plumbing: working files carry their ids; desktop files carry Files
@@ -282,6 +298,26 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
             )}
           </div>
         </div>
+
+        {!archived && (
+          <button onClick={startRequest} disabled={!!busy}
+            style={{ width: "100%", marginTop: 22, padding: "15px 0", borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
+            Send to designer
+          </button>
+        )}
+        {notice && <div role="status" style={{ marginTop: 10, fontSize: 12.5, color: C.text, textAlign: "center" }}>{notice}</div>}
+        {request && (
+          <WorkOrderBuilder target={{ kind: "brief", id: request, title: name, clientName }}
+            images={files.map(f => ({ id: `file-${f.id}`, file_id: f.id, drive_file_id: f.driveId, file_url: thumb(f.picture || f.driveId, 900), file_name: f.name, reaction: null }))}
+            notes={asks.map(c => ({ id: `ask-${c.id}`, sender_role: "client", body: `${numberOf(c) ? `#${numberOf(c)} ` : ""}${c.name || ""}: ${c.client_note}`, visibility: "client", created_at: c.client_verdict_at || new Date().toISOString() }))}
+            onClose={() => setRequest(null)}
+            onCreated={async r => {
+              setRequest(null);
+              if (r.emailSent) setNotice("Sent. The link is in the designer's inbox.");
+              else { try { await navigator.clipboard.writeText(r.url); setNotice("Request made, link copied. Paste it to the designer."); } catch { setNotice(`Request made. The link: ${r.url}`); } }
+              await load();
+            }} />
+        )}
 
         {/* bring another card in as a variant of this design (tap again to send it back out) */}
         {bringing && (
