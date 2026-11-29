@@ -113,7 +113,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
         await load(); await onChanged();
         if (pending.current === 0) { setBusy(""); setUpload(null); tally.current = { done: 0, total: 0 }; }
       }
-    });
+    }).catch(() => {});   // the chain itself never stays broken
   }
 
   // desktop files → Drive → working files; returns what each can show on the
@@ -122,10 +122,16 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     const out: { driveId: string; name: string; picture: string | null }[] = [];
     for (let i = 0; i < list.length; i++) {
       const f = list[i];
+      // a failure stops this batch: count the rest as done, so the screen's tally stays true
+      const skipRest = () => { tally.current.done += list.length - i; };
       setBusy("Uploading…");
       setUpload({ at: tally.current.done, of: tally.current.total, name: f.name });
-      const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", itemId: null, clientName: clientName || "Studio", projectTitle: "Studio", itemName: name, onProgress: undefined });
-      const r = await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } });
+      let up: any;
+      try { up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", itemId: null, clientName: clientName || "Studio", projectTitle: "Studio", itemName: name, onProgress: undefined }); }
+      catch (e) { skipRest(); throw e; }
+      let r: any;
+      try { r = await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } }); }
+      catch (e) { skipRest(); throw e; }
       out.push({ driveId: up.fileId, name: f.name, picture: r.picture || null });
       tally.current.done++;
       setUpload({ at: tally.current.done, of: tally.current.total, name: f.name });
