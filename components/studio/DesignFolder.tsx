@@ -181,7 +181,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     });
   };
   const removeFile = async (f: WFile) => {
-    if (!await confirm({ title: `Delete ${f.name}?`, message: "It leaves this folder. A card already showing it keeps its picture.", confirmLabel: "Delete", confirmColor: C.red })) return;
+    if (!await confirm({ title: `Delete ${f.name}?`, message: `It goes to Drive's trash (recoverable for 30 days). ${clientName}'s board doesn't change: a card showing this picture keeps it.`, confirmLabel: "Delete", confirmColor: C.red })) return;
     run("Deleting…", async () => { await post({ removeFile: f.id }); });
   };
   const saveTitle = () => { const t = title.trim(); if (t && t !== name) run("Saving…", async () => { await post({ title: t }); }); else setTitle(folder?.design?.title || ""); };
