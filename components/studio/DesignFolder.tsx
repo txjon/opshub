@@ -25,6 +25,8 @@ type WFile = { id: string; name: string; mime: string | null; driveId: string; p
 type Folder = { design: { id: string; title: string | null } | null; files: WFile[]; cardIds: string[] };
 const thumb = (id: string, size = 400) => `/api/files/thumbnail?id=${encodeURIComponent(id)}&thumb=1&size=${size}`;
 const WHO: Record<WFile["who"], string> = { hpd: "HPD", designer: "Designer", client: "Client" };
+// a card shows a flat picture: a PSD's preview is named as the PNG it is
+const flatName = (name: string) => name.replace(/\.(psd|psb|tiff?|ai|eps|pdf)$/i, ".png");
 const ext = (name: string) => (name.split(".").pop() || "file").toUpperCase().slice(0, 4);
 
 export function DesignFolder({ sheetId, cardId, items, clientName, archived, numberOf, onClose, onChanged }: {
@@ -89,14 +91,14 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
 
   // desktop files → Drive → working files; returns what each can show on the
   // board (the server's rule: a PSD's flat preview, a flat picture, or null)
-  async function uploadFiles(list: File[]): Promise<{ name: string; picture: string | null }[]> {
-    const out: { name: string; picture: string | null }[] = [];
+  async function uploadFiles(list: File[]): Promise<{ driveId: string; name: string; picture: string | null }[]> {
+    const out: { driveId: string; name: string; picture: string | null }[] = [];
     for (let i = 0; i < list.length; i++) {
       const f = list[i];
       setBusy(list.length > 1 ? `Uploading ${i + 1} of ${list.length}…` : "Uploading…");
       const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", itemId: null, clientName: clientName || "Studio", projectTitle: "Studio", itemName: name, onProgress: undefined });
       const r = await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } });
-      out.push({ name: f.name, picture: r.picture || null });
+      out.push({ driveId: up.fileId, name: f.name, picture: r.picture || null });
     }
     return out;
   }
@@ -109,7 +111,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     if (!showable.length) throw new Error(chosen.length ? "Those files have no picture to show. Drag a PNG or JPG." : "Pick a working file first");
     // the cards belong to this design: a lone card's folder becomes one now
     const design = folder?.design?.id || (await post({ title: name })).design;
-    const r = await fetch(`${api}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ briefId: design, images: showable.map(f => ({ driveId: f.picture, name: f.name })) }) }).then(x => x.json()).catch(() => ({ error: "Couldn't add to the board" }));
+    const r = await fetch(`${api}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ briefId: design, images: showable.map(f => ({ driveId: f.picture, name: f.picture !== f.driveId ? flatName(f.name) : f.name })) }) }).then(x => x.json()).catch(() => ({ error: "Couldn't add to the board" }));
     if (r.error) throw new Error(r.error);
     setPicked([]);
     if (showable.length < chosen.length) setErr(`${chosen.length - showable.length} had no picture to show and stayed in working files`);
@@ -119,14 +121,14 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     const f = files.find(x => x.id === fileId);
     if (!f?.picture) throw new Error("That file has no picture to show. Drag a PNG or JPG.");
     if (!(card.images || []).length) throw new Error("That card has no picture to swap");
-    await patchItem({ id: card.id, replaceImage: { at: 0, driveId: f.picture, name: f.name } });
+    await patchItem({ id: card.id, replaceImage: { at: 0, driveId: f.picture, name: f.picture !== f.driveId ? flatName(f.name) : f.name } });
     setPicked([]);
   });
   // desktop files dropped on a card: the first picture swaps it, the rest file themselves
   const dropOnCard = (card: any, list: File[]) => run("Uploading…", async () => {
     const up = await uploadFiles(list);
     const pic = up.find(u => u.picture);
-    if (pic && (card.images || []).length) { setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.picture, name: pic.name } }); }
+    if (pic && (card.images || []).length) { setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.picture, name: pic.picture !== pic.driveId ? flatName(pic.name) : pic.name } }); }
     // nothing showable (a PSD whose preview couldn't be made, an AI file): say so
     else if (!pic) setErr(`Filed in working files. ${up.length === 1 ? "It has" : "They have"} no picture to show yet, so the card kept its mockup.`);
   });
@@ -152,7 +154,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     const have = new Set(files.flatMap(f => [f.driveId, f.picture]).filter(Boolean));
     for (const c of cards) {
       const face = c.images?.[0];
-      if (face?.driveId && !have.has(face.driveId)) { await post({ addFile: { driveId: face.driveId, name: face.name || `${c.name || "mockup"}.png`, mime: "image/png" } }); have.add(face.driveId); }
+      if (face?.driveId && !have.has(face.driveId)) { await post({ addFile: { driveId: face.driveId, name: flatName(face.name || `${c.name || "mockup"}.png`), mime: "image/png" } }); have.add(face.driveId); }
     }
     setRequest(design);
   });
