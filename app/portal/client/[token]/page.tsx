@@ -5,6 +5,7 @@ import { useClientPortal } from "./_shared/context";
 import { C } from "./_shared/theme";
 import { uploadFileToDriveSession } from "@/lib/upload-drive-client";
 import { STUDIO_UNDER_DEV } from "@/lib/v2-flags";
+import { PlannerShare } from "@/components/PlannerShare";
 
 // HOME — the hub's front door (reworked Jul 21 2026; idea door added Jul 22;
 // simplified Jul 28, Jon: "the feed is confusing" — home is ONLY the Your-move
@@ -13,8 +14,9 @@ import { STUDIO_UNDER_DEV } from "@/lib/v2-flags";
 // Nov 27 2026 (Jon: "a better landing page. Planner last updated, new
 // invoices"): a client with a Planner gets its plate (what's new on it, when
 // it last changed) and unpaid invoices join Your move. Studio is HPD's inbox
-// now, so a planner client never sees Studio plates or links; "Share
-// something" still lands there.
+// now, so a planner client never sees Studio plates or links. Nov 28: a
+// planner client's "Share something" lands on the Planner (components/
+// PlannerShare); everyone else's still lands in the Studio (IdeaDoor).
 
 export default function HomePage() {
   const { data, token } = useClientPortal();
@@ -30,6 +32,8 @@ export default function HomePage() {
   const studioShown = hasStudio && !hasPlanner;   // Studio plates and links
   const briefs: any[] = studioShown ? ((data as any)?.briefs || []) : [];
   const [planner, setPlanner] = useState<any>(null);
+  const [shared, setShared] = useState<"change" | "concepts" | null>(null);   // just sent to the Planner
+  const [plannerKey, setPlannerKey] = useState(0);                          // refetch the plate after a share
 
   useEffect(() => {
     (async () => {
@@ -41,7 +45,7 @@ export default function HomePage() {
   useEffect(() => {
     if (!hasPlanner) return;
     fetch(`/api/portal/client/${token}/line-sheet`).then(r => r.ok ? r.json() : {}).then(j => setPlanner(j || {})).catch(() => setPlanner({}));
-  }, [token, hasPlanner]);
+  }, [token, hasPlanner, plannerKey]);
 
   if (!data) return null;
   // a planner client waits for its plate too, so the empty state never flashes
@@ -166,7 +170,15 @@ export default function HomePage() {
       </h1>
 
       {/* The idea door — the Studio's front-door form, in place */}
-      {hasStudio && <IdeaDoor token={token} base={base} studioShown={studioShown} />}
+      {hasPlanner ? (
+        <div style={{ textAlign: "center", margin: "0 0 26px" }}>
+          <PlannerShare token={token} onShared={l => { setShared(l); setPlannerKey(k => k + 1); }} />
+          {shared && <div role="status" style={{ marginTop: 12, fontSize: 13, color: C.text }}>
+            <span style={{ fontWeight: 800 }}>On your Planner, under {shared === "change" ? "Changes asked" : "Concepts"}.</span>{" "}
+            <Link href={`${base}/line-sheet`} style={{ color: C.text, fontWeight: 800, textDecoration: "underline" }}>See it →</Link>
+          </div>}
+        </div>
+      ) : hasStudio && <IdeaDoor token={token} base={base} studioShown={studioShown} />}
 
       {loading ? (
         <div style={{ color: C.faint, fontSize: 13, padding: "40px 0", textAlign: "center" }}>Loading your house…</div>
@@ -195,7 +207,7 @@ export default function HomePage() {
            that used to crowd this page) */
         <div style={{ textAlign: "center", padding: "34px 0 60px" }}>
           <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6 }}>
-            {nothing ? (hasStudio ? "Nothing here yet. Share something above to get started." : "Nothing here yet.") : "Nothing needs you right now. We've got it from here."}
+            {nothing ? (hasStudio || hasPlanner ? "Nothing here yet. Share something above to get started." : "Nothing here yet.") : "Nothing needs you right now. We've got it from here."}
           </div>
           {tabLinks}
         </div>

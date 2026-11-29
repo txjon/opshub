@@ -10,7 +10,9 @@
 // picture. The note stays, read as "you asked" (noteIsStale).
 // replaces = the published picture this unpublished one swapped out (Replace);
 // the client keeps seeing that until the next publish.
-export type SheetImage = { id: string; driveId: string; name?: string | null; size?: number; replaces?: { driveId: string; name?: string | null } };
+// fromClient = the client shared this picture from their hub (Share
+// something): he has seen it, so it never waits for a publish.
+export type SheetImage = { id: string; driveId: string; name?: string | null; size?: number; replaces?: { driveId: string; name?: string | null }; fromClient?: boolean };
 export type Verdict = "asis" | "change" | "pass" | "liked";
 // what the client and HPD can set (liked only comes from the mig 215 backfill)
 export const SETTABLE_VERDICTS = ["asis", "change", "pass"] as const;
@@ -84,10 +86,17 @@ export const newImageId = () => Math.random().toString(36).slice(2, 9);
 // until the next publish. One function, read by the hub sheet AND the
 // Releases hero, so the two can never disagree.
 type Db = any;
+// Every picture the client has seen: in a published snapshot, or one he
+// shared himself (fromClient). THE baseline for "new art" and for what his
+// view shows.
 export async function publishedImageIds(db: Db, sheetId: string): Promise<Set<string>> {
-  const { data } = await db.from("line_sheet_versions").select("snapshot").eq("sheet_id", sheetId);
+  const [{ data }, { data: rows }] = await Promise.all([
+    db.from("line_sheet_versions").select("snapshot").eq("sheet_id", sheetId),
+    db.from("line_sheet_items").select("images").eq("sheet_id", sheetId).range(0, 4999),
+  ]);
   const ids = new Set<string>();
   for (const v of (data || []) as any[]) for (const it of v.snapshot?.items || []) for (const img of it.images || []) ids.add(img.driveId);
+  for (const it of (rows || []) as any[]) for (const img of it.images || []) if (img?.fromClient && img.driveId) ids.add(img.driveId);
   return ids;
 }
 

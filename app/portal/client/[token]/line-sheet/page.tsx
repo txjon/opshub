@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNoPageZoom } from "@/lib/useNoPageZoom";
 import { LineSheetView, LS as C, type SaveBody, type ViewItem } from "@/components/LineSheetView";
 import { ReleaseSchedule } from "../_shared/ReleaseSchedule";
+import { PlannerShare } from "@/components/PlannerShare";
 
 // THE PLANNER, client side (Jon, Nov 27 2026: "each client should have a
 // planner"; it replaces the line sheet and the Releases tab). Top: the board
@@ -23,6 +24,7 @@ export default function LineSheetTab({ params }: { params: { token: string } }) 
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState(false);       // couldn't load (not the same as "no line sheet")
   const [schedKey, setSchedKey] = useState(0);       // bumped when the board adds to a release
+  const [shared, setShared] = useState<"change" | "concepts" | null>(null);   // just shared: where it landed
   const reloadAfter = useRef(false);                 // an add landed: reload once the write queue is empty
   useNoPageZoom();                                                // app feel: the page doesn't pinch; the viewer does
   const api = `/api/portal/client/${token}/line-sheet`;
@@ -68,7 +70,12 @@ export default function LineSheetTab({ params }: { params: { token: string } }) 
       <LineSheetView items={items} stamp={data} save={save} onSettled={failed => { if (failed || reloadAfter.current) { reloadAfter.current = false; load(); setSchedKey(k => k + 1); } }} stickyTop={52}
         releases={releases} addToRelease={{ add: addToRelease, addable: releases.filter(r => r.status === "building").map(r => r.id) }} head={<>
         {/* no name of its own (Jon, Nov 27): it's his planner */}
-        <h1 style={{ fontSize: "clamp(26px,4.5vw,40px)", fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.02em", margin: 0, fontFamily: C.font, color: C.text }}>Planner</h1>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <h1 style={{ flex: 1, fontSize: "clamp(26px,4.5vw,40px)", fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.02em", margin: 0, fontFamily: C.font, color: C.text }}>Planner</h1>
+          {/* his own pictures onto the board (components/PlannerShare) */}
+          <PlannerShare token={token} variant="quiet" onShared={l => { setShared(l); load(); }} />
+        </div>
+        {shared && <div role="status" style={{ marginTop: 10, fontSize: 12.5, color: C.text, fontFamily: C.font }}>Shared. It&rsquo;s at the top of <b>{shared === "change" ? "Changes asked" : "Concepts"}</b>.</div>}
         <div style={{ display: "flex", gap: 12, alignItems: "baseline", flexWrap: "wrap", marginTop: 8, fontSize: 11, fontFamily: C.mono, color: C.faint }}>
           <span style={{ color: C.blue, fontWeight: 700 }}>v{version.n}</span>
           <span>updated {fmt(version.published_at)}</span>

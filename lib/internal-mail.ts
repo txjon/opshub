@@ -26,6 +26,8 @@ export type InternalEvent =
   | { kind: "cart_reorder"; client: string; jobNumber: string; title: string; itemCount: number; note?: string | null; jobId: string }
   | { kind: "pull_request"; client: string; itemName: string; jobNumber?: string | null; units: number; breakdown: string; reason: string }
   | { kind: "new_idea"; client: string; title: string; notes?: string | null; ready?: boolean }
+  // A planner client shared pictures from their hub: one card on their Planner
+  | { kind: "planner_share"; client: string; title: string; note?: string | null; pictures: number }
   | { kind: "client_approved"; client: string; jobNumber: string; jobId: string }
   | { kind: "client_changes"; client: string; jobNumber: string; jobId: string; note?: string | null }
   // A client updated their company info / contacts / addresses / resale
@@ -95,6 +97,20 @@ DO THIS:
 3. Log the pulled quantities to mark it fulfilled
 
 DONE WHEN: fulfilled quantities are logged. The client sees "requested" until then.`,
+      };
+    case "planner_share":
+      return {
+        to: [DEPT.labs],
+        subject: `${e.client} shared "${e.title}" on their Planner${e.note ? " with a change" : ""}`,
+        text: `${e.client} shared ${e.pictures === 1 ? "a picture" : `${e.pictures} pictures`} on their Planner: "${e.title}".${e.note ? `\nThey asked: ${e.note}` : ""}
+
+It's ${e.note ? "under Changes asked" : "in Concepts"}, marked "shared by the client".
+
+DO THIS:
+1. Open Planners: ${APP}/studio/line-sheets
+2. ${e.note ? "Work the change and post the new version (Replace, then publish)" : "Answer it: mock it up, or tell them what's next"}
+
+DONE WHEN: they've seen a response on the card.`,
       };
     case "new_idea":
       if (e.ready) return {

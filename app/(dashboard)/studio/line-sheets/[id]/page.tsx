@@ -346,7 +346,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     const [first, ...rest] = it.images || [];
     if (!rest.length) return;
     await patchItem({ id: it.id, images: [first] });
-    await fetch(`/api/studio/line-sheets/${params.id}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ splitFrom: it.id, images: rest.map((r: any) => ({ driveId: r.driveId, name: r.name, size: r.size, replaces: r.replaces })) }) });
+    await fetch(`/api/studio/line-sheets/${params.id}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ splitFrom: it.id, images: rest.map((r: any) => ({ driveId: r.driveId, name: r.name, size: r.size, replaces: r.replaces, fromClient: r.fromClient })) }) });
     await load();
   }
 
@@ -556,7 +556,9 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         footnote: v => {
           const inRels = rels.filter(r => r.cardIds.includes(v.id)).map(r => r.title);
           const onOrder = ordered.has(v.id) && order?.job ? order.job.job_number : null;
-          return inRels.length || onOrder ? <div style={{ marginTop: 6, fontSize: 9.5, fontFamily: LS.mono, color: LS.faint, lineHeight: 1.4 }}>{[inRels.length ? `in ${inRels.join(", ")}` : "", onOrder ? `on ${onOrder}` : ""].filter(Boolean).join(" · ")}</div> : null;
+          // shared from their hub (Share something), not HPD's art
+          const shared = (raw.get(v.id)?.images || []).some((im: any) => im.fromClient);
+          return inRels.length || onOrder || shared ? <div style={{ marginTop: 6, fontSize: 9.5, fontFamily: LS.mono, color: LS.faint, lineHeight: 1.4 }}>{[shared ? "shared by the client" : "", inRels.length ? `in ${inRels.join(", ")}` : "", onOrder ? `on ${onOrder}` : ""].filter(Boolean).join(" · ")}</div> : null;
         },
         concepts: (list, card) => (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onDragStart} onDragEnd={e => onDragEnd(e, list.map(i => i.id))} onDragCancel={() => { setDragId(null); load(); }}>
