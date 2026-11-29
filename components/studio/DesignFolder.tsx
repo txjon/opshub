@@ -142,7 +142,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const dropOnCard = (card: any, list: File[]) => run("Uploading…", async () => {
     const up = await uploadFiles(list);
     const pic = up.find(u => u.picture);
-    if (pic && (card.images || []).length) { setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.picture, name: pic.picture !== pic.driveId ? flatName(pic.name) : pic.name } }); }
+    if (pic && (card.images || []).length) { setUpload(null); setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.picture, name: pic.picture !== pic.driveId ? flatName(pic.name) : pic.name } }); }
     // nothing showable (a PSD whose preview couldn't be made, an AI file): say so
     else if (!pic) setErr(`Filed in working files. ${up.length === 1 ? "It has" : "They have"} no picture to show yet, so the card kept its mockup.`);
   });
