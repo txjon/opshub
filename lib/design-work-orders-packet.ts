@@ -54,7 +54,7 @@ export async function packetHtml(wo: DesignWorkOrder, t: ResolvedTarget, message
           ${c.note ? `<div class="note">${esc(c.note)}</div>` : ""}
           <div class="box">${img[c.previewId || c.driveId] ? `<img src="${img[c.previewId || c.driveId]}" />` : `<div class="missing">image unavailable</div>`}
             ${c.pins.some(p => p.path) ? `<svg class="ink" viewBox="0 0 100 100" preserveAspectRatio="none">${c.pins.filter(p => p.path).map(p => `<path d="${drawingD(p.path)}" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path d="${drawingD(p.path)}" stroke="${INK}" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`).join("")}</svg>` : ""}
-            ${c.pins.map((p, n) => `<span class="pin" style="left:${p.x}%;top:${p.y}%">${n + 1}</span>`).join("")}
+            ${c.pins.map((p, n) => `<span class="pin" style="left:${Number(p.x) || 0}%;top:${Number(p.y) || 0}%">${n + 1}</span>`).join("")}
           </div>
         </div>
         <div class="right">

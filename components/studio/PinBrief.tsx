@@ -28,10 +28,18 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
   const [active, setActive] = useState<string | null>(null);
   const [uploadingFor, setUploadingFor] = useState<string | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const drag = useRef<{ id: string; moved: boolean; from?: { x: number; y: number } } | null>(null);
+  // a number being dragged: where it and its drawing started, and how far the
+  // drawing can go before it would hit an edge (the shift clamps, never the points)
+  const drag = useRef<{ id: string; moved: boolean; from?: { x: number; y: number }; path?: number[]; room?: { minX: number; maxX: number; minY: number; maxY: number } } | null>(null);
   // a press on the picture: a tap drops a pin, a drag draws
-  const stroke = useRef<{ pts: number[]; start: { x: number; y: number }; drawing: boolean } | null>(null);
+  const stroke = useRef<{ pts: number[]; start: { x: number; y: number }; drawing: boolean; draws: boolean } | null>(null);
   const [live, setLive] = useState<number[] | null>(null);
+  // On a touch screen a swipe has to scroll, so drawing waits for the Draw
+  // switch; a mouse or pen draws straight away.
+  const [coarse, setCoarse] = useState(false);
+  const [drawOn, setDrawOn] = useState(false);
+  useEffect(() => { try { setCoarse(window.matchMedia("(pointer: coarse)").matches); } catch {} }, []);
+  const canDraw = (e: React.PointerEvent) => e.pointerType !== "touch" || drawOn;
   const fileFor = useRef<string | null>(null);
   const fileIn = useRef<HTMLInputElement | null>(null);
   const pins = canvas.pins || [];
@@ -49,14 +57,16 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
   function onBoxDown(e: React.PointerEvent) {
     if (readOnly || e.button > 0) return;
     const p = pct(e); if (!p) return;
-    stroke.current = { pts: [+p.x.toFixed(2), +p.y.toFixed(2)], start: p, drawing: false };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    stroke.current = { pts: [+p.x.toFixed(2), +p.y.toFixed(2)], start: p, drawing: false, draws: canDraw(e) };
+    if (stroke.current.draws) (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
   function onBoxMove(e: React.PointerEvent) {
     const s = stroke.current; if (!s) return;
     const p = pct(e); if (!p) return;
     // a drag past a few pixels' worth turns the press into a drawing
     if (!s.drawing && Math.hypot(p.x - s.start.x, p.y - s.start.y) < 1.2) return;
+    // a finger that moves without Draw on is scrolling: no pin, no mark
+    if (!s.draws) { stroke.current = null; return; }
     s.drawing = true;
     const lx = s.pts[s.pts.length - 2], ly = s.pts[s.pts.length - 1];
     if (Math.hypot(p.x - lx, p.y - ly) < 0.5 || s.pts.length >= 1200) return;   // keep it light
@@ -73,19 +83,26 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
     e.stopPropagation(); setActive(id);
     if (readOnly) { document.getElementById(`pin-card-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }); return; }
     const pin = pins.find(x => x.id === id);
-    drag.current = { id, moved: false, from: pin ? { x: pin.x, y: pin.y } : undefined };
+    let room;
+    if (pin?.path?.length) {
+      const xs = pin.path.filter((_, i) => i % 2 === 0), ys = pin.path.filter((_, i) => i % 2 === 1);
+      room = { minX: -Math.min(...xs), maxX: 100 - Math.max(...xs), minY: -Math.min(...ys), maxY: 100 - Math.max(...ys) };
+    }
+    drag.current = { id, moved: false, from: pin ? { x: pin.x, y: pin.y } : undefined, path: pin?.path ? [...pin.path] : undefined, room };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
   function onMarkerMove(e: React.PointerEvent) {
     if (!drag.current) return;
     const p = pct(e); if (!p) return;
     drag.current.moved = true;
-    // a drawing moves whole: its points shift by how far its number moved
+    const d = drag.current;
     set(pins.map(x => {
-      if (x.id !== drag.current!.id) return x;
-      const dx = p.x - x.x, dy = p.y - x.y;
-      const path = x.path ? x.path.map((v, i) => +Math.min(100, Math.max(0, v + (i % 2 ? dy : dx))).toFixed(2)) : x.path;
-      return { ...x, x: +p.x.toFixed(2), y: +p.y.toFixed(2), ...(path ? { path } : {}) };
+      if (x.id !== d.id) return x;
+      if (!d.path || !d.from || !d.room) return { ...x, x: +p.x.toFixed(2), y: +p.y.toFixed(2) };
+      // a drawing moves whole, from where it started, only as far as fits
+      const dx = Math.min(d.room.maxX, Math.max(d.room.minX, p.x - d.from.x));
+      const dy = Math.min(d.room.maxY, Math.max(d.room.minY, p.y - d.from.y));
+      return { ...x, x: +(d.from.x + dx).toFixed(2), y: +(d.from.y + dy).toFixed(2), path: d.path.map((v, i) => +(v + (i % 2 ? dy : dx)).toFixed(2)) };
     }));
   }
   function onMarkerUp() { drag.current = null; }
@@ -121,7 +138,7 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
         <div ref={boxRef} className="pb-canvas"
           onClick={readOnly ? () => onOpenImage?.(canvas.driveId, canvas.name, "The reference") : undefined}
           onPointerDown={onBoxDown} onPointerMove={onBoxMove} onPointerUp={onBoxUp} onPointerCancel={() => { stroke.current = null; setLive(null); }}
-          style={{ position: "relative", background: "#fff", borderRadius: 12, overflow: "hidden", maxWidth: "100%", cursor: readOnly ? (onOpenImage ? "zoom-in" : "default") : "crosshair", userSelect: "none", lineHeight: 0, touchAction: readOnly ? undefined : "none" }}>
+          style={{ position: "relative", background: "#fff", borderRadius: 12, overflow: "hidden", maxWidth: "100%", cursor: readOnly ? (onOpenImage ? "zoom-in" : "default") : "crosshair", userSelect: "none", lineHeight: 0, touchAction: readOnly ? undefined : coarse && !drawOn ? "pan-y" : "none" }}>
           <img src={imgSrc(canvas.previewId || canvas.driveId, 1200)} alt="" draggable={false} referrerPolicy="no-referrer" style={{ width: "100%", display: "block", pointerEvents: "none" }} />
           {/* the drawings: white halo under the ink, a lit one thicker */}
           {(live || pins.some(p => p.path)) && (
@@ -135,9 +152,10 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
             </svg>
           )}
           {pins.map(marker)}
-          {!readOnly && pins.length === 0 && !live && <span style={{ position: "absolute", left: 10, bottom: 10, ...tag("#666", 9), background: "rgba(255,255,255,.92)", borderRadius: 6, padding: "5px 9px" }}>Tap to drop a pin, or drag to draw</span>}
+          {!readOnly && pins.length === 0 && !live && <span style={{ position: "absolute", left: 10, bottom: 10, ...tag("#666", 9), background: "rgba(255,255,255,.92)", borderRadius: 6, padding: "5px 9px" }}>{coarse && !drawOn ? "Tap to drop a pin · ✎ Draw to draw" : "Tap to drop a pin, or drag to draw"}</span>}
         </div>
         <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+          {!readOnly && coarse && <button type="button" onClick={() => setDrawOn(v => !v)} aria-pressed={drawOn} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 9.5, ...(drawOn ? { background: H.text, color: H.ink, borderColor: H.text } : {}) }}>{drawOn ? "✎ Drawing · tap to stop" : "✎ Draw"}</button>}
           {!readOnly && pins.length > 0 && <button type="button" onClick={() => set(pins.slice(0, -1))} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 9.5 }}>↶ Undo</button>}
           {canvas.name && <span style={{ fontSize: 10.5, fontFamily: H.mono, color: H.faint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260 }}>{canvas.name}</span>}
           {downloadHref && <a href={downloadHref} style={{ ...tag(H.green, 9.5), textDecoration: "none", marginLeft: "auto" }}>↓ Download original</a>}

@@ -19,7 +19,7 @@ export type BriefPin = { id: string; x: number; y: number; text: string; driveId
 // through the midpoints), so a shaky mouse still reads clean. One renderer
 // for the builder, the designer's page and the PDF packet.
 export function drawingD(path: number[] | null | undefined): string {
-  const p = path || [];
+  const p = cleanPath(path) || [];
   if (p.length < 4) return p.length === 2 ? `M${p[0]} ${p[1]}l0.01 0` : "";
   let d = `M${p[0]} ${p[1]}`;
   for (let i = 2; i < p.length - 2; i += 2) {
@@ -27,6 +27,13 @@ export function drawingD(path: number[] | null | undefined): string {
     d += ` Q${p[i]} ${p[i + 1]} ${+mx.toFixed(2)} ${+my.toFixed(2)}`;
   }
   return d + ` L${p[p.length - 2]} ${p[p.length - 1]}`;
+}
+// A drawing's points as stored: numbers 0..100, an even count, at most 600
+// points. Every writer and the renderer go through it (it's drawn into HTML).
+export function cleanPath(raw: unknown): number[] | null {
+  if (!Array.isArray(raw) || raw.length < 2) return null;
+  const n = Math.floor(Math.min(raw.length, 1200) / 2) * 2;
+  return raw.slice(0, n).map(v => { const x = Number(v); return Number.isFinite(x) ? +Math.min(100, Math.max(0, x)).toFixed(2) : 0; });
 }
 // the drawing's ink: one strong colour with a white halo, legible on a black
 // tee and a white page alike (a number names each mark, never the colour)

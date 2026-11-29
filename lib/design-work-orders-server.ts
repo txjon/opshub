@@ -5,6 +5,7 @@ import { dbNoStore } from "@/lib/db-nostore";
 import { sendInternalMail } from "@/lib/internal-mail";
 import { getDriveToken, getOrCreateNestedFolder, getItemFolderIdForItem } from "@/lib/drive-token";
 import type { BriefSpec, DesignWorkOrder, DesignWoMessage } from "@/lib/design-work-orders";
+import { cleanPath } from "@/lib/design-work-orders";
 
 export const woDb = dbNoStore;
 
@@ -163,10 +164,7 @@ export function sanitizeSpec(raw: any, ok: Set<string>): BriefSpec {
         id: String(p.id || Math.random().toString(36).slice(2, 9)),
         x: Math.min(100, Math.max(0, Number(p.x) || 0)), y: Math.min(100, Math.max(0, Number(p.y) || 0)),
         text: String(p.text || "").trim(), driveId: p.driveId || null, name: p.name || null,
-        // a freehand drawing: pairs of 0..100, at most 600 points
-        path: Array.isArray(p.path) && p.path.length >= 2
-          ? (p.path as any[]).slice(0, 1200).map(v => Math.min(100, Math.max(0, +(Number(v) || 0).toFixed(2)))).slice(0, Math.floor(Math.min(p.path.length, 1200) / 2) * 2)
-          : null,
+        path: cleanPath(p.path),   // a freehand drawing
       })).filter((p: any) => p.text || p.driveId || p.path),
     });
   }
