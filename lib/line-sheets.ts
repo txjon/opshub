@@ -12,7 +12,7 @@
 // the client keeps seeing that until the next publish.
 // fromClient = the client shared this picture from their hub (Share
 // something): he has seen it, so it never waits for a publish.
-export type SheetImage = { id: string; driveId: string; name?: string | null; size?: number; replaces?: { driveId: string; name?: string | null }; fromClient?: boolean };
+export type SheetImage = { id: string; driveId: string; name?: string | null; size?: number; replaces?: { driveId: string; name?: string | null; fromClient?: boolean }; fromClient?: boolean };
 export type Verdict = "asis" | "change" | "pass" | "liked";
 // what the client and HPD can set (liked only comes from the mig 215 backfill)
 export const SETTABLE_VERDICTS = ["asis", "change", "pass"] as const;
@@ -96,7 +96,11 @@ export async function publishedImageIds(db: Db, sheetId: string): Promise<Set<st
   ]);
   const ids = new Set<string>();
   for (const v of (data || []) as any[]) for (const it of v.snapshot?.items || []) for (const img of it.images || []) ids.add(img.driveId);
-  for (const it of (rows || []) as any[]) for (const img of it.images || []) if (img?.fromClient && img.driveId) ids.add(img.driveId);
+  for (const it of (rows || []) as any[]) for (const img of it.images || []) {
+    if (img?.fromClient && img.driveId) ids.add(img.driveId);
+    // HPD replaced his picture before a publish: it's still what he sees
+    if (img?.replaces?.fromClient && img.replaces.driveId) ids.add(img.replaces.driveId);
+  }
   return ids;
 }
 

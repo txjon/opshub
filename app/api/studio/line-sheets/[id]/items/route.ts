@@ -85,7 +85,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     sheet_id: params.id,
     name: from ? null : (String(i.name || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim().slice(0, 140) || null), sort: sortAt(k),
     // a split keeps a pending Replace's stand-in, so the client still sees a picture
-    images: [{ id: newImageId(), driveId: String(i.driveId), name: i.name || null, ...(Number(i.size) > 0 ? { size: Number(i.size) } : {}), ...(from && i.replaces?.driveId ? { replaces: { driveId: String(i.replaces.driveId), name: i.replaces.name || null } } : {}), ...(from && i.fromClient ? { fromClient: true } : {}) }],
+    images: [{ id: newImageId(), driveId: String(i.driveId), name: i.name || null, ...(Number(i.size) > 0 ? { size: Number(i.size) } : {}), ...(from && i.replaces?.driveId ? { replaces: { driveId: String(i.replaces.driveId), name: i.replaces.name || null, ...(i.replaces.fromClient ? { fromClient: true } : {}) } } : {}), ...(from && i.fromClient ? { fromClient: true } : {}) }],
     ...(from?.added_in != null ? { added_in: from.added_in, item_no: nextNo++ } : {}),
   }));
   const { data, error } = await db.from("line_sheet_items").insert(rows as never).select("*");
@@ -137,7 +137,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const patch: Record<string, any> = {};
   if (b.name !== undefined) patch.name = b.name ? String(b.name).trim().slice(0, 140) : null;
   if (b.sort !== undefined) patch.sort = Number(b.sort) || 0;
-  if (b.images !== undefined && Array.isArray(b.images)) patch.images = b.images.filter((i: any) => i?.driveId).map((i: any) => ({ id: i.id || newImageId(), driveId: String(i.driveId), name: i.name || null, ...(Number(i.size) > 0 ? { size: Number(i.size) } : {}), ...(i.replaces?.driveId ? { replaces: { driveId: String(i.replaces.driveId), name: i.replaces.name || null } } : {}), ...(i.fromClient ? { fromClient: true } : {}) }));
+  if (b.images !== undefined && Array.isArray(b.images)) patch.images = b.images.filter((i: any) => i?.driveId).map((i: any) => ({ id: i.id || newImageId(), driveId: String(i.driveId), name: i.name || null, ...(Number(i.size) > 0 ? { size: Number(i.size) } : {}), ...(i.replaces?.driveId ? { replaces: { driveId: String(i.replaces.driveId), name: i.replaces.name || null, ...(i.replaces.fromClient ? { fromClient: true } : {}) } } : {}), ...(i.fromClient ? { fromClient: true } : {}) }));
   if (b.replaceImage) {
     const r = b.replaceImage, imgs: any[] = [...((item as any).images || [])];
     const at = Number(r.at);
@@ -146,7 +146,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     // what the client is looking at now: the old picture if it was published,
     // or whatever an unpublished earlier replacement was standing in for
     const published = await publishedImageIds(db, params.id);
-    const shown = published.has(old.driveId) ? { driveId: old.driveId, name: old.name || null } : old.replaces || null;
+    // (a picture the client shared keeps that mark as the stand-in: lib/line-sheets publishedImageIds)
+    const shown = published.has(old.driveId) ? { driveId: old.driveId, name: old.name || null, ...(old.fromClient ? { fromClient: true } : {}) } : old.replaces || null;
     imgs[at] = { id: newImageId(), driveId: String(r.driveId), name: r.name || null, ...(Number(r.size) > 0 ? { size: Number(r.size) } : {}), ...(shown ? { replaces: shown } : {}) };
     patch.images = imgs;
   }

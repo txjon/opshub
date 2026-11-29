@@ -17,8 +17,10 @@ export const dynamic = "force-dynamic";
 //      into the client's planner folder; the browser PUTs the bytes there
 // POST { title?, note?, files: [{ driveId, name }] } → { cardId }
 const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
-const folder = (clientName: string) => ["Planner", clientName || "Unassigned", "Shared"];
-const OK_TYPE = (m: string) => m.startsWith("image/") || m === "application/pdf";
+// keyed by the client id too: two clients with the same name never share a folder
+const folder = (c: { id: string; name: string }) => ["Planner", `${c.name || "Client"} ${String(c.id).slice(0, 8)}`, "Shared"];
+// pictures and PDFs; never SVG (it can carry script and is served inline)
+const OK_TYPE = (m: string) => (m.startsWith("image/") && m !== "image/svg+xml") || m === "application/pdf";
 
 export async function POST(req: NextRequest, { params }: { params: { token: string } }) {
   try {
@@ -36,7 +38,7 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
       const mime = String(b.upload.mime_type || "");
       if (!fileName) return NextResponse.json({ error: "file_name required" }, { status: 400 });
       if (!OK_TYPE(mime)) return NextResponse.json({ error: "Pictures or PDFs only" }, { status: 400 });
-      const { uploadUrl } = await createResumableUploadSession({ folderSegments: folder(name), fileName, mimeType: mime });
+      const { uploadUrl } = await createResumableUploadSession({ folderSegments: folder({ id: (client as any).id, name }), fileName, mimeType: mime });
       return NextResponse.json({ uploadUrl });
     }
 
@@ -46,7 +48,7 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     // the caller names Drive ids the server never saw: each must sit in THIS
     // client's planner folder (the upload above), or it's refused
     const token = await getDriveToken();
-    const home = await getOrCreateNestedFolder(token, folder(name));
+    const home = await getOrCreateNestedFolder(token, folder({ id: (client as any).id, name }));
     for (const f of files) {
       const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.driveId)}?fields=parents,mimeType`, { headers: { Authorization: `Bearer ${token}` } });
       const meta = r.ok ? await r.json().catch(() => null) : null;
@@ -62,8 +64,9 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     const row: Record<string, any> = {
       sheet_id: sheet.id, name: title, sort: (Number((top as any)?.sort) || 0) - 1,
       images: files.map(f => ({ id: newImageId(), driveId: f.driveId, name: f.name, fromClient: true })),
-      // live now: on the sheet since this version, and already seen (no NEW badge on his own share)
-      added_in: v, client_seen_version: v,
+      // live now: on the sheet since this version; his own share is already
+      // seen (no NEW badge). HPD on his link never counts as him looking.
+      added_in: v, ...(staff ? {} : { client_seen_version: v }),
       ...(note ? { ...verdictPatch("change", staff ? "hpd" : "client", v), client_note: note, client_note_version: v } : {}),
     };
     // its permanent number, the next free one (retry once if two land together)

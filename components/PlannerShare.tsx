@@ -37,7 +37,7 @@ export function PlannerShare({ token, onShared, variant = "hero" }: {
   }, [open, busy]);
 
   const add = (files: FileList | null) => {
-    const next = Array.from(files || []).filter(f => f.type.startsWith("image/") || f.type === "application/pdf").map(f => {
+    const next = Array.from(files || []).filter(f => (f.type.startsWith("image/") && f.type !== "image/svg+xml") || f.type === "application/pdf").map(f => {
       const url = f.type.startsWith("image/") ? URL.createObjectURL(f) : null;
       if (url) urls.current.push(url);
       return { file: f, url };
@@ -97,7 +97,7 @@ export function PlannerShare({ token, onShared, variant = "hero" }: {
               <button onClick={() => setOpen(false)} disabled={!!busy} aria-label="Close" style={{ width: 34, height: 34, borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontSize: 18, cursor: "pointer", lineHeight: 1 }}>×</button>
             </div>
 
-            <input ref={input} type="file" multiple accept="image/*,application/pdf" style={{ display: "none" }} onChange={e => { add(e.target.files); e.target.value = ""; }} />
+            <input ref={input} type="file" multiple accept="image/png,image/jpeg,image/webp,image/heic,image/heif,image/gif,application/pdf" style={{ display: "none" }} onChange={e => { add(e.target.files); e.target.value = ""; }} />
             {picked.length === 0 ? (
               <button onClick={() => input.current?.click()} disabled={!!busy}
                 style={{ width: "100%", height: 150, borderRadius: 14, border: `1.5px dashed ${C.line}`, background: C.surface, color: C.text, cursor: "pointer", fontFamily: C.font, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8 }}>
