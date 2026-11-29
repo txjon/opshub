@@ -12,9 +12,9 @@ type Db = any;
 export type EventRow = {
   id: string; sheet_id: string; item_id: string | null; kind: string;
   from_verdict: string | null; to_verdict: string | null; note: string | null;
-  release_id: string | null; at: string;
+  release_id: string | null; release_title: string | null; at: string;
 };
-type Card = { id: string; name: string | null; item_no: number | null; images: SheetImage[]; dropped: boolean };
+type Card = { id: string; name: string | null; item_no: number | null; images: SheetImage[]; dropped: boolean; client_verdict: string | null };
 type Row = {
   card: Card | null; rank: number; lines: string[]; quote: string | null; thumb: string | null;
 };
@@ -35,9 +35,11 @@ const TAGS = ["IN A RELEASE", "CHANGE ASKED", "SHARED", "ANSWERED", "NOTE"];
 function fold(events: EventRow[], card: Card | null, releases: Map<string, string>): Omit<Row, "thumb"> | null {
   const lines: string[] = [];
   let rank = 4, quote: string | null = null;
-  const asksChange = events.some(e => e.to_verdict === "change");
+  // a change is asked: answered Change, shared with words, or new words on a
+  // card that's still a Change
+  const asksChange = events.some(e => e.to_verdict === "change" || (e.kind === "share" && !!e.note)) || card?.client_verdict === "change";
   const shared = events.find(e => e.kind === "share");
-  if (shared) { lines.push(shared.note ? "Shared it, asking for a change" : "Shared it"); rank = 2; }
+  if (shared) { lines.push(shared.note ? "Shared it, asking for a change" : "Shared it"); rank = shared.note ? 1 : 2; }
   // answers: where it started → where it ended
   const answers = events.filter(e => e.kind === "verdict");
   if (answers.length) {
@@ -55,12 +57,16 @@ function fold(events: EventRow[], card: Card | null, releases: Map<string, strin
     if (!lines.length) lines.push("Wrote a note");
     rank = Math.min(rank, asksChange ? 1 : 4);
   } else if (last && !lines.length) lines.push("Cleared the note");
-  // releases: net in or out, per release
+  // releases: net in or out, per release (by title: a deleted release's
+  // events have lost their id, mig 224)
   const net = new Map<string, number>();
-  for (const e of events) if (e.release_id && (e.kind === "release_add" || e.kind === "release_remove")) net.set(e.release_id, (net.get(e.release_id) || 0) + (e.kind === "release_add" ? 1 : -1));
-  for (const [rid, n] of net) {
-    if (n > 0) { lines.unshift(`Added to ${releases.get(rid) || "a release"}`); rank = 0; }
-    if (n < 0) { lines.push(`Took out of ${releases.get(rid) || "a release"}`); rank = Math.min(rank, 3); }
+  for (const e of events) if (e.kind === "release_add" || e.kind === "release_remove") {
+    const k = e.release_title || (e.release_id && releases.get(e.release_id)) || "a release";
+    net.set(k, (net.get(k) || 0) + (e.kind === "release_add" ? 1 : -1));
+  }
+  for (const [title, n] of net) {
+    if (n > 0) { lines.unshift(`Added to ${title}`); rank = 0; }
+    if (n < 0) { lines.push(`Took out of ${title}`); rank = Math.min(rank, 3); }
   }
   if (!lines.length) return null;
   return { card, rank, lines, quote };
@@ -70,11 +76,15 @@ export async function buildSections(db: Db, events: EventRow[]): Promise<ClientS
   const sheetIds = [...new Set(events.map(e => e.sheet_id))];
   const itemIds = [...new Set(events.map(e => e.item_id).filter(Boolean))] as string[];
   const relIds = [...new Set(events.map(e => e.release_id).filter(Boolean))] as string[];
-  const [{ data: sheets }, { data: items }, { data: rels }] = await Promise.all([
+  const [{ data: sheets, error: e1 }, { data: items, error: e2 }, { data: rels, error: e3 }] = await Promise.all([
     db.from("line_sheets").select("id, client_id, clients(name, portal_token)").in("id", sheetIds).range(0, 999),
-    itemIds.length ? db.from("line_sheet_items").select("id, name, item_no, images, dropped").in("id", itemIds).range(0, 4999) : Promise.resolve({ data: [] }),
-    relIds.length ? db.from("releases").select("id, title").in("id", relIds).range(0, 999) : Promise.resolve({ data: [] }),
+    itemIds.length ? db.from("line_sheet_items").select("id, name, item_no, images, dropped, client_verdict").in("id", itemIds).range(0, 4999) : Promise.resolve({ data: [], error: null }),
+    relIds.length ? db.from("releases").select("id, title").in("id", relIds).range(0, 999) : Promise.resolve({ data: [], error: null }),
   ]);
+  // a failed read must not send half an email and lose the rest: throw, and
+  // the cron hands the events back
+  const bad = e1 || e2 || e3;
+  if (bad) throw new Error(bad.message);
   const cards = new Map<string, Card>(((items || []) as any[]).map(i => [i.id, { ...i, images: Array.isArray(i.images) ? i.images : [] }]));
   const releases = new Map<string, string>(((rels || []) as any[]).map(r => [r.id, r.title || "a release"]));
   const APP = "https://app.housepartydistro.com";

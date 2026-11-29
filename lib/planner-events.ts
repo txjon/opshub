@@ -9,6 +9,7 @@ export type PlannerEvent = {
   sheet_id: string; item_id?: string | null; kind: PlannerEventKind;
   from_verdict?: string | null; to_verdict?: string | null;
   note?: string | null; release_id?: string | null;
+  release_title?: string | null;   // kept: a deleted release nulls release_id
 };
 
 export async function logPlannerEvent(db: Db, e: PlannerEvent): Promise<void> {

@@ -4227,6 +4227,7 @@ export type Database = {
           release_id: string | null;
           at: string;
           emailed_at: string | null;
+          release_title: string | null;
         };
         Insert: {
           id?: string;
@@ -4240,6 +4241,7 @@ export type Database = {
           release_id?: string | null;
           at?: string;
           emailed_at?: string | null;
+          release_title?: string | null;
         };
         Update: {
           id?: string;
@@ -4253,6 +4255,7 @@ export type Database = {
           release_id?: string | null;
           at?: string;
           emailed_at?: string | null;
+          release_title?: string | null;
         };
         Relationships: [
           { foreignKeyName: "planner_events_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] },

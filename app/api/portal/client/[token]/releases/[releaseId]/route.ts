@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { isPipelineSlot, isCardSlot, briefApproved } from "@/lib/release-lanes";
 import { hubClientLookup } from "@/lib/hub-client";
+import { createClient as createServerClient } from "@/lib/supabase/server";
+import { logPlannerEvent } from "@/lib/planner-events";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -82,8 +84,14 @@ export async function DELETE(_req: NextRequest, { params }: { params: { token: s
     const ctx = await owned(params.token, params.releaseId);
     if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });
     if ((ctx.release as any).status !== "building") return NextResponse.json({ error: "Only a release that's still building can be removed" }, { status: 409 });
+    // its Planner cards come out with it: read them first, for the client digest
+    const { data: cards } = await ctx.db.from("release_slots").select("line_sheet_items(id, sheet_id)").eq("release_id", (ctx.release as any).id).not("line_sheet_item_id", "is", null).range(0, 999);
     const { error } = await ctx.db.from("releases").delete().eq("id", (ctx.release as any).id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    let staff = false;
+    try { const { data: { user } } = await (await createServerClient()).auth.getUser(); staff = !!user; } catch { staff = false; }
+    if (!staff) for (const c of ((cards || []) as any[]).map(x => x.line_sheet_items).filter(Boolean))
+      await logPlannerEvent(ctx.db, { sheet_id: c.sheet_id, item_id: c.id, kind: "release_remove", release_title: (ctx.release as any).title || null });
     return NextResponse.json({ success: true });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Failed" }, { status: 500 });

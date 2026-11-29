@@ -27,7 +27,7 @@ async function owned(token: string, releaseId: string) {
   const { data: client } = await hubClientLookup(db, token, "id, portal_features");
   if (!client) return null;
   if (!Array.isArray((client as any).portal_features) || !(client as any).portal_features.includes("releases")) return null;
-  const { data: release } = await db.from("releases").select("id, client_id, status, company_id").eq("id", releaseId).single();
+  const { data: release } = await db.from("releases").select("id, client_id, status, company_id, title").eq("id", releaseId).single();
   if (!release || (release as any).client_id !== client.id) return null;
   return { db, release: release as any };
 }
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     if (isSlotOpFail(out)) return NextResponse.json({ error: out.error }, { status: out.status });
     if (body.cardId && !(await isStaff())) {
       const card = await cardOf(ctx.db, ctx.release.id, out.slotId);
-      if (card) await logPlannerEvent(ctx.db, { sheet_id: card.sheet_id, item_id: card.id, kind: "release_add", release_id: ctx.release.id });
+      if (card) await logPlannerEvent(ctx.db, { sheet_id: card.sheet_id, item_id: card.id, kind: "release_add", release_id: ctx.release.id, release_title: ctx.release.title || null });
     }
     return NextResponse.json({ success: true, slotId: out.slotId });
   } catch (e: any) {
@@ -66,7 +66,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { token: st
     const card = await cardOf(ctx.db, ctx.release.id, slotId);   // read before it's gone
     const out = await removeSlot(ctx.db, ctx.release, slotId, "client");
     if (isSlotOpFail(out)) return NextResponse.json({ error: out.error }, { status: out.status });
-    if (card && !(await isStaff())) await logPlannerEvent(ctx.db, { sheet_id: card.sheet_id, item_id: card.id, kind: "release_remove", release_id: ctx.release.id });
+    if (card && !(await isStaff())) await logPlannerEvent(ctx.db, { sheet_id: card.sheet_id, item_id: card.id, kind: "release_remove", release_id: ctx.release.id, release_title: ctx.release.title || null });
     return NextResponse.json({ success: true });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Failed" }, { status: 500 });
