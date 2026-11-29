@@ -128,7 +128,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
       return;
     }
     if (!spec.canvases.length) { setErr("Tap at least one image to send."); return; }
-    const emptyPins = spec.canvases.some(c => c.pins.some(p => !p.text.trim() && !p.driveId));
+    const emptyPins = spec.canvases.some(c => c.pins.some(p => !p.text.trim() && !p.driveId && !p.path));
     if (emptyPins) { setErr("A pin has nothing on it — give it words or an image, or remove it."); return; }
     setBusy(true);
     try {
@@ -216,7 +216,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
           <div key={c.id} style={{ margin: "14px 22px 0", padding: 12, background: H.ink, border: `1px solid ${H.line2}`, borderRadius: 14 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
               <span style={tag(H.amber, 9)}>Image {i + 1}</span>
-              <span style={{ fontSize: 10.5, color: H.faint }}>{c.pins.length ? `${c.pins.length} pin${c.pins.length === 1 ? "" : "s"}` : "tap the image to drop a pin, or send it as-is"}</span>
+              <span style={{ fontSize: 10.5, color: H.faint }}>{c.pins.length ? `${c.pins.length} pin${c.pins.length === 1 ? "" : "s"}` : "tap to pin, drag to draw, or send it as-is"}</span>
               <button type="button" onClick={() => setSpec(s => ({ ...s, canvases: s.canvases.filter(x => x.id !== c.id) }))} style={{ marginLeft: "auto", background: "none", border: "none", color: H.faint, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font }}>Take it out</button>
             </div>
             <PinBrief canvas={c} imgSrc={(id, size) => thumb(id, size || 900)} onChange={next => setSpec(s => ({ ...s, canvases: s.canvases.map(x => x.id === c.id ? next : x) }))} onUploadImage={uploadPinImage} />

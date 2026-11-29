@@ -10,8 +10,27 @@ export type WoState = "out" | "delivered" | "in_revision" | "accepted" | "killed
 
 // A pin: a spot on a canvas + what to do there. x/y are PERCENTAGES of the
 // rendered image box so the spec is resolution-independent. driveId = an
-// optional swap-in image ("replace the hammer with THIS").
-export type BriefPin = { id: string; x: number; y: number; text: string; driveId?: string | null; name?: string | null };
+// optional swap-in image ("replace the hammer with THIS"). path = a freehand
+// drawing (Jon, Nov 29: circle it, arrow it): flat [x1,y1,x2,y2,…] in the same
+// percentages; x/y is where it starts, where its number sits.
+export type BriefPin = { id: string; x: number; y: number; text: string; driveId?: string | null; name?: string | null; path?: number[] | null };
+
+// A drawing's SVG path in a 0..100 box, smoothed (each segment curves
+// through the midpoints), so a shaky mouse still reads clean. One renderer
+// for the builder, the designer's page and the PDF packet.
+export function drawingD(path: number[] | null | undefined): string {
+  const p = path || [];
+  if (p.length < 4) return p.length === 2 ? `M${p[0]} ${p[1]}l0.01 0` : "";
+  let d = `M${p[0]} ${p[1]}`;
+  for (let i = 2; i < p.length - 2; i += 2) {
+    const mx = (p[i] + p[i + 2]) / 2, my = (p[i + 1] + p[i + 3]) / 2;
+    d += ` Q${p[i]} ${p[i + 1]} ${+mx.toFixed(2)} ${+my.toFixed(2)}`;
+  }
+  return d + ` L${p[p.length - 2]} ${p[p.length - 1]}`;
+}
+// the drawing's ink: one strong colour with a white halo, legible on a black
+// tee and a white page alike (a number names each mark, never the colour)
+export const INK = "#e0007a";
 // A canvas: one reference image from the design thread, with its pins.
 export type BriefCanvas = { id: string; fileId?: string | null; driveId: string; previewId?: string | null; name?: string | null; note?: string | null; pins: BriefPin[] };
 // Loose extra hand-overs (the rest of the thread's images, no pins).

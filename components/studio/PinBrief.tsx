@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { H, ghostBtn, inp, tag } from "@/lib/studio-theme";
-import { newPinId, type BriefCanvas, type BriefPin } from "@/lib/design-work-orders";
+import { newPinId, drawingD, INK, type BriefCanvas, type BriefPin } from "@/lib/design-work-orders";
 
 // THE PINNED BRIEF — one reference image as the canvas, numbered pins on it,
 // each pin = a short directive + an optional swap-in image ("replace the
@@ -9,8 +9,11 @@ import { newPinId, type BriefCanvas, type BriefPin } from "@/lib/design-work-ord
 // panel) or read-only (the designer's page) by the same component, so what we
 // see is exactly what they get. Pin x/y are percentages of the image box.
 //
-// Edit: tap the image to drop a pin, drag a pin to move it, type in its card,
-// "+ image" attaches the swap-in. Read: tap a pin or its card to light both.
+// Edit: tap the image to drop a pin, or press and drag to draw (Jon, Nov 29:
+// circle it, arrow it). A drawing is a pin with a path: same number, same
+// card, same note. Drag a number to move its pin or drawing; Undo takes the
+// last one off. "+ image" attaches the swap-in. Read: tap a mark or its card
+// to light both.
 type Props = {
   canvas: BriefCanvas;
   imgSrc: (driveId: string, size?: number) => string;   // how THIS viewer reaches an image
@@ -25,7 +28,10 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
   const [active, setActive] = useState<string | null>(null);
   const [uploadingFor, setUploadingFor] = useState<string | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const drag = useRef<{ id: string; moved: boolean } | null>(null);
+  const drag = useRef<{ id: string; moved: boolean; from?: { x: number; y: number } } | null>(null);
+  // a press on the picture: a tap drops a pin, a drag draws
+  const stroke = useRef<{ pts: number[]; start: { x: number; y: number }; drawing: boolean } | null>(null);
+  const [live, setLive] = useState<number[] | null>(null);
   const fileFor = useRef<string | null>(null);
   const fileIn = useRef<HTMLInputElement | null>(null);
   const pins = canvas.pins || [];
@@ -35,24 +41,52 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
     const r = boxRef.current?.getBoundingClientRect(); if (!r) return null;
     return { x: Math.min(100, Math.max(0, ((e.clientX - r.left) / r.width) * 100)), y: Math.min(100, Math.max(0, ((e.clientY - r.top) / r.height) * 100)) };
   };
-  function addPin(e: React.MouseEvent) {
-    if (readOnly) { onOpenImage?.(canvas.driveId, canvas.name, "The reference"); return; }
-    const p = pct(e); if (!p) return;
-    const pin: BriefPin = { id: newPinId(), x: +p.x.toFixed(2), y: +p.y.toFixed(2), text: "" };
+  function addMark(at: { x: number; y: number }, path: number[] | null) {
+    const pin: BriefPin = { id: newPinId(), x: +at.x.toFixed(2), y: +at.y.toFixed(2), text: "", ...(path ? { path } : {}) };
     set([...pins, pin]); setActive(pin.id);
     setTimeout(() => document.getElementById(`pin-txt-${pin.id}`)?.focus(), 30);
+  }
+  function onBoxDown(e: React.PointerEvent) {
+    if (readOnly || e.button > 0) return;
+    const p = pct(e); if (!p) return;
+    stroke.current = { pts: [+p.x.toFixed(2), +p.y.toFixed(2)], start: p, drawing: false };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+  function onBoxMove(e: React.PointerEvent) {
+    const s = stroke.current; if (!s) return;
+    const p = pct(e); if (!p) return;
+    // a drag past a few pixels' worth turns the press into a drawing
+    if (!s.drawing && Math.hypot(p.x - s.start.x, p.y - s.start.y) < 1.2) return;
+    s.drawing = true;
+    const lx = s.pts[s.pts.length - 2], ly = s.pts[s.pts.length - 1];
+    if (Math.hypot(p.x - lx, p.y - ly) < 0.5 || s.pts.length >= 1200) return;   // keep it light
+    s.pts.push(+p.x.toFixed(2), +p.y.toFixed(2));
+    setLive([...s.pts]);
+  }
+  function onBoxUp() {
+    const s = stroke.current; stroke.current = null; setLive(null);
+    if (!s) return;
+    if (s.drawing && s.pts.length >= 4) addMark({ x: s.pts[0], y: s.pts[1] }, s.pts);
+    else addMark(s.start, null);
   }
   function onMarkerDown(e: React.PointerEvent, id: string) {
     e.stopPropagation(); setActive(id);
     if (readOnly) { document.getElementById(`pin-card-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }); return; }
-    drag.current = { id, moved: false };
+    const pin = pins.find(x => x.id === id);
+    drag.current = { id, moved: false, from: pin ? { x: pin.x, y: pin.y } : undefined };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
   function onMarkerMove(e: React.PointerEvent) {
     if (!drag.current) return;
     const p = pct(e); if (!p) return;
     drag.current.moved = true;
-    set(pins.map(x => x.id === drag.current!.id ? { ...x, x: +p.x.toFixed(2), y: +p.y.toFixed(2) } : x));
+    // a drawing moves whole: its points shift by how far its number moved
+    set(pins.map(x => {
+      if (x.id !== drag.current!.id) return x;
+      const dx = p.x - x.x, dy = p.y - x.y;
+      const path = x.path ? x.path.map((v, i) => +Math.min(100, Math.max(0, v + (i % 2 ? dy : dx))).toFixed(2)) : x.path;
+      return { ...x, x: +p.x.toFixed(2), y: +p.y.toFixed(2), ...(path ? { path } : {}) };
+    }));
   }
   function onMarkerUp() { drag.current = null; }
   async function pickImage(pinId: string, f: File | null) {
@@ -84,12 +118,27 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
         @media(min-width:760px){.pb-wrap{grid-template-columns:minmax(0,1.35fr) minmax(220px,1fr)}}
       ` }} />
       <div>
-        <div ref={boxRef} onClick={addPin} className="pb-canvas" style={{ position: "relative", background: "#fff", borderRadius: 12, overflow: "hidden", maxWidth: "100%", cursor: readOnly ? (onOpenImage ? "zoom-in" : "default") : "crosshair", userSelect: "none", lineHeight: 0 }}>
+        <div ref={boxRef} className="pb-canvas"
+          onClick={readOnly ? () => onOpenImage?.(canvas.driveId, canvas.name, "The reference") : undefined}
+          onPointerDown={onBoxDown} onPointerMove={onBoxMove} onPointerUp={onBoxUp} onPointerCancel={() => { stroke.current = null; setLive(null); }}
+          style={{ position: "relative", background: "#fff", borderRadius: 12, overflow: "hidden", maxWidth: "100%", cursor: readOnly ? (onOpenImage ? "zoom-in" : "default") : "crosshair", userSelect: "none", lineHeight: 0, touchAction: readOnly ? undefined : "none" }}>
           <img src={imgSrc(canvas.previewId || canvas.driveId, 1200)} alt="" draggable={false} referrerPolicy="no-referrer" style={{ width: "100%", display: "block", pointerEvents: "none" }} />
+          {/* the drawings: white halo under the ink, a lit one thicker */}
+          {(live || pins.some(p => p.path)) && (
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} aria-hidden>
+              {[...pins.filter(p => p.path).map(p => ({ id: p.id, d: drawingD(p.path), on: active === p.id })), ...(live ? [{ id: "live", d: drawingD(live), on: true }] : [])].map(m => (
+                <g key={m.id}>
+                  <path d={m.d} stroke="#fff" strokeWidth={m.on ? 8 : 6} fill="none" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                  <path d={m.d} stroke={INK} strokeWidth={m.on ? 4.5 : 3} fill="none" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                </g>
+              ))}
+            </svg>
+          )}
           {pins.map(marker)}
-          {!readOnly && pins.length === 0 && <span style={{ position: "absolute", left: 10, bottom: 10, ...tag("#666", 9), background: "rgba(255,255,255,.92)", borderRadius: 6, padding: "5px 9px" }}>Tap the image to drop a pin</span>}
+          {!readOnly && pins.length === 0 && !live && <span style={{ position: "absolute", left: 10, bottom: 10, ...tag("#666", 9), background: "rgba(255,255,255,.92)", borderRadius: 6, padding: "5px 9px" }}>Tap to drop a pin, or drag to draw</span>}
         </div>
         <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+          {!readOnly && pins.length > 0 && <button type="button" onClick={() => set(pins.slice(0, -1))} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 9.5 }}>↶ Undo</button>}
           {canvas.name && <span style={{ fontSize: 10.5, fontFamily: H.mono, color: H.faint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260 }}>{canvas.name}</span>}
           {downloadHref && <a href={downloadHref} style={{ ...tag(H.green, 9.5), textDecoration: "none", marginLeft: "auto" }}>↓ Download original</a>}
         </div>
@@ -109,9 +158,9 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
               <span style={{ flexShrink: 0, width: 24, height: 24, borderRadius: 999, background: on ? H.amber : H.ink, color: on ? H.ink : "#fff", border: "2px solid #fff", fontSize: 11, fontWeight: 900, fontFamily: H.mono, display: "grid", placeItems: "center" }}>{i + 1}</span>
               <div style={{ minWidth: 0, flex: 1 }}>
                 {readOnly ? (
-                  <div style={{ fontSize: 14, fontWeight: 700, color: H.text, lineHeight: 1.4, whiteSpace: "pre-wrap" }}>{p.text || (p.driveId ? "Use this image here." : "")}</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: H.text, lineHeight: 1.4, whiteSpace: "pre-wrap" }}>{p.text || (p.driveId ? "Use this image here." : p.path ? "See the drawing." : "")}</div>
                 ) : (
-                  <textarea id={`pin-txt-${p.id}`} value={p.text} onChange={e => set(pins.map(x => x.id === p.id ? { ...x, text: e.target.value } : x))} rows={2} placeholder={`What happens here? e.g. "Replace hammer with this pistol"`} style={{ ...inp, fontSize: 13, padding: "7px 9px", resize: "vertical", background: H.ink }} onClick={e => e.stopPropagation()} />
+                  <textarea id={`pin-txt-${p.id}`} value={p.text} onChange={e => set(pins.map(x => x.id === p.id ? { ...x, text: e.target.value } : x))} rows={2} placeholder={p.path ? `What about this? e.g. "Half this size, move it up 2 inches"` : `What happens here? e.g. "Replace hammer with this pistol"`} style={{ ...inp, fontSize: 13, padding: "7px 9px", resize: "vertical", background: H.ink }} onClick={e => e.stopPropagation()} />
                 )}
                 {p.driveId && (
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>

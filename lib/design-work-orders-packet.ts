@@ -8,7 +8,7 @@ import archiver from "archiver";
 import { Readable } from "stream";
 import { generatePDF } from "@/lib/pdf/browser";
 import { proxyDriveFile, driveFileMeta, driveFileStream } from "@/lib/drive-proxy";
-import { woTypeLabel, isProductionType, type BriefSpec, type DesignWorkOrder } from "@/lib/design-work-orders";
+import { woTypeLabel, isProductionType, drawingD, INK, type BriefSpec, type DesignWorkOrder } from "@/lib/design-work-orders";
 import type { ResolvedTarget } from "@/lib/design-work-orders-server";
 
 
@@ -53,11 +53,12 @@ export async function packetHtml(wo: DesignWorkOrder, t: ResolvedTarget, message
           <div class="eyebrow">${spec.canvases.length > 1 ? `Reference ${i + 1} of ${spec.canvases.length}` : "The reference"}${c.name ? ` · <span class="mono">${esc(c.name)}</span>` : ""}</div>
           ${c.note ? `<div class="note">${esc(c.note)}</div>` : ""}
           <div class="box">${img[c.previewId || c.driveId] ? `<img src="${img[c.previewId || c.driveId]}" />` : `<div class="missing">image unavailable</div>`}
+            ${c.pins.some(p => p.path) ? `<svg class="ink" viewBox="0 0 100 100" preserveAspectRatio="none">${c.pins.filter(p => p.path).map(p => `<path d="${drawingD(p.path)}" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path d="${drawingD(p.path)}" stroke="${INK}" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`).join("")}</svg>` : ""}
             ${c.pins.map((p, n) => `<span class="pin" style="left:${p.x}%;top:${p.y}%">${n + 1}</span>`).join("")}
           </div>
         </div>
         <div class="right">
-          ${c.pins.length ? `<div class="eyebrow">${c.pins.length} pin${c.pins.length === 1 ? "" : "s"}</div><ol class="pins">${c.pins.map((p, n) => `<li><span class="n">${n + 1}</span><div><div class="txt">${esc(p.text || (p.driveId ? "Use this image here." : ""))}</div>${p.driveId && img[p.driveId] ? `<div class="swap"><img src="${img[p.driveId]}" /><span class="mono">${esc((p.name || "").slice(0, 34))}</span></div>` : ""}</div></li>`).join("")}</ol>` : `<div class="eyebrow">No pins — see the notes</div>`}
+          ${c.pins.length ? `<div class="eyebrow">${c.pins.length} pin${c.pins.length === 1 ? "" : "s"}</div><ol class="pins">${c.pins.map((p, n) => `<li><span class="n">${n + 1}</span><div><div class="txt">${esc(p.text || (p.driveId ? "Use this image here." : p.path ? "See the drawing." : ""))}</div>${p.driveId && img[p.driveId] ? `<div class="swap"><img src="${img[p.driveId]}" /><span class="mono">${esc((p.name || "").slice(0, 34))}</span></div>` : ""}</div></li>`).join("")}</ol>` : `<div class="eyebrow">No pins — see the notes</div>`}
           ${last ? notesBlock + convoBlock + filesBlock : ""}
         </div>
       </div>
@@ -85,6 +86,7 @@ export async function packetHtml(wo: DesignWorkOrder, t: ResolvedTarget, message
   .note{font-size:12.5px;font-weight:800;text-transform:uppercase;margin:0 0 6px}
   .box{position:relative;display:inline-block;max-width:100%;border:1px solid #ddd;border-radius:6px;overflow:hidden;line-height:0;align-self:flex-start}
   .box img{max-width:4.68in;max-height:8.7in;display:block}
+  .ink{position:absolute;inset:0;width:100%;height:100%}
   .pin{position:absolute;display:block;transform:translate(-50%,-50%);width:20px;height:20px;border-radius:50%;background:#111;color:#fff;border:2px solid #fff;font:900 10px/16px ui-monospace,Menlo,monospace;text-align:center}
   ol.pins{list-style:none;padding:0;margin:0}
   ol.pins li{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid #e6e6e6}
