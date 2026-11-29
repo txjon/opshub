@@ -21,7 +21,6 @@ type WFile = { id: string; name: string; mime: string | null; driveId: string; p
 type Folder = { design: { id: string; title: string | null } | null; files: WFile[]; cardIds: string[] };
 const thumb = (id: string, size = 400) => `/api/files/thumbnail?id=${encodeURIComponent(id)}&thumb=1&size=${size}`;
 const WHO: Record<WFile["who"], string> = { hpd: "HPD", designer: "Designer", client: "Client" };
-const isPicture = (f: File) => f.type.startsWith("image/") && f.type !== "image/svg+xml";
 const ext = (name: string) => (name.split(".").pop() || "file").toUpperCase().slice(0, 4);
 
 export function DesignFolder({ sheetId, cardId, items, clientName, archived, numberOf, onClose, onChanged }: {
@@ -82,15 +81,16 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     finally { await load(); await onChanged(); setBusy(""); }
   }
 
-  // desktop files → Drive → working files; returns the new rows' pictures
-  async function uploadFiles(list: File[]): Promise<{ driveId: string; name: string; picture: boolean }[]> {
-    const out: { driveId: string; name: string; picture: boolean }[] = [];
+  // desktop files → Drive → working files; returns what each can show on the
+  // board (the server's rule: a PSD's flat preview, a flat picture, or null)
+  async function uploadFiles(list: File[]): Promise<{ name: string; picture: string | null }[]> {
+    const out: { name: string; picture: string | null }[] = [];
     for (let i = 0; i < list.length; i++) {
       const f = list[i];
       setBusy(list.length > 1 ? `Uploading ${i + 1} of ${list.length}…` : "Uploading…");
       const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", itemId: null, clientName: clientName || "Studio", projectTitle: "Studio", itemName: name, onProgress: undefined });
-      await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } });
-      out.push({ driveId: up.fileId, name: f.name, picture: isPicture(f) });
+      const r = await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } });
+      out.push({ name: f.name, picture: r.picture || null });
     }
     return out;
   }
@@ -120,7 +120,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const dropOnCard = (card: any, list: File[]) => run("Uploading…", async () => {
     const up = await uploadFiles(list);
     const pic = up.find(u => u.picture);
-    if (pic && (card.images || []).length) { setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.driveId, name: pic.name } }); }
+    if (pic && (card.images || []).length) { setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.picture, name: pic.name } }); }
   });
   const takeOff = async (card: any) => {
     const published = card.added_in != null;

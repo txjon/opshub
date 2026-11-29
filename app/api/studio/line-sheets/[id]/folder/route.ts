@@ -16,7 +16,7 @@ export const maxDuration = 60;
 // design is its own folder; the design is made the first time something
 // joins it (a working file, another card, a name). Addressed by the card.
 // GET  ?card= → { design, files, cardIds }
-// POST { card, addFile: { driveId, name, mime, size } } a working file
+// POST { card, addFile: { driveId, name, mime, size } } a working file → { picture } what the board can show of it
 //      { card, join: otherCardId }   that card becomes a variant of this design
 //      { card, leave: true }         the card leaves its design (its own folder again)
 //      { card, title }               names the design (made now if it has none) → { design }
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     files: ((files || []) as any[]).map(f => ({
       id: f.id, name: f.file_name, mime: f.mime_type, driveId: f.drive_file_id,
       // what a thumbnail and the board can show: a PSD's flat preview, once it's made
-      picture: f.preview_drive_file_id || (String(f.mime_type || "").startsWith("image/") && f.mime_type !== "image/svg+xml" ? f.drive_file_id : null),
+      picture: f.preview_drive_file_id || (!isPsdFile(f.file_name, f.mime_type) && String(f.mime_type || "").startsWith("image/") && !["image/svg+xml", "image/tiff"].includes(String(f.mime_type)) ? f.drive_file_id : null),
       who: who(f.uploader_role), at: f.created_at,
     })),
     cardIds: ((cards || []) as any[]).map(x => x.id),
@@ -93,14 +93,19 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         kind: "wip", uploader_role: "hpd",
       } as never).select("id").single();
       if (error || !row) return NextResponse.json({ error: error?.message || "Couldn't add it" }, { status: 500 });
-      // a PSD can't thumbnail raw: render its flat preview (it shows when ready)
-      if (isPsdFile(f.name, f.mime)) {
+      // a PSD can't thumbnail raw: render its flat preview
+      const psd = isPsdFile(f.name, f.mime);
+      let previewId: string | null = null;
+      if (psd) {
         try {
-          const previewId = await generatePsdPreview(String(f.driveId), String(f.name));
+          previewId = await generatePsdPreview(String(f.driveId), String(f.name));
           if (previewId) await db.from("art_brief_files").update({ preview_drive_file_id: previewId } as never).eq("id", (row as any).id);
         } catch {}
       }
-      return NextResponse.json({ ok: true, design: designId, fileId: (row as any).id });
+      // what the board can show of it (the GET's rule): a PSD's preview, a flat picture, or nothing
+      const m = String(f.mime || "").toLowerCase();
+      const picture = previewId || (!psd && m.startsWith("image/") && m !== "image/svg+xml" && m !== "image/tiff" ? String(f.driveId) : null);
+      return NextResponse.json({ ok: true, design: designId, fileId: (row as any).id, picture });
     }
     if (b.join) {
       const { data: other } = await db.from("line_sheet_items").select("id").eq("id", String(b.join)).eq("sheet_id", params.id).maybeSingle();

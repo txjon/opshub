@@ -192,7 +192,10 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
     const off = () => { if (timer) clearTimeout(timer); timer = null; setDragging(false); };
     const over = (e: DragEvent) => {
-      if (!isFiles(e) || folderOpen.current) return;
+      if (!isFiles(e)) return;
+      // the folder takes its own drops; anywhere else, a stray drop must not
+      // open the file in the tab (no overlay, no upload)
+      if (folderOpen.current) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "none"; return; }
       e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
       setDragging(true);
       if (timer) clearTimeout(timer);
@@ -464,7 +467,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         </div>
       )}
 
-      {folderFor && items.some(i => i.id === folderFor) && (
+      {folderFor && data.items.some((i: any) => i.id === folderFor) && (
         <DesignFolder sheetId={params.id} cardId={folderFor} items={data.items} clientName={sheet.clients?.name || "Client"} archived={!!sheet.archived_at}
           numberOf={noOf} onClose={() => setFolderFor(null)} onChanged={load} />
       )}

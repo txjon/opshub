@@ -100,6 +100,7 @@ export async function GET(req: NextRequest) {
     let query = supabase.from("art_briefs")
       .select(`*, ${ITEMS_EMBED}, jobs(title, job_number, job_type), clients(name)`)
       .or(`client_aborted_at.is.null,client_aborted_at.gte.${abortCutoff}`)
+      .or("source.is.null,source.neq.planner")   // a Planner card's folder (mig 225) is no idea of the client's
       .order("created_at", { ascending: false });
     if (itemId) query = query.eq("item_id", itemId);
     if (jobId) query = query.eq("job_id", jobId);
