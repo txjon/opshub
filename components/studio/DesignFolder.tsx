@@ -58,6 +58,8 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const [title, setTitle] = useState("");
   const [request, setRequest] = useState<{ design: string; picks: string[] } | null>(null);  // the designer request: its design and the Drive ids going
   const [notice, setNotice] = useState("");
+  // an upload owns the screen, centred, like dropping on the board does
+  const [upload, setUpload] = useState<{ at: number; of: number; name: string } | null>(null);
   const [confirm, confirmEl] = useConfirm();
   const fileIn = useRef<HTMLInputElement | null>(null);
   const fileTarget = useRef<string | null>(null);               // null = working files, else a card to swap
@@ -96,7 +98,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     if (busy) return;
     setBusy(words); setErr("");
     try { await fn(); } catch (e: any) { setErr(e?.message || "Something went wrong"); }
-    finally { await load(); await onChanged(); setBusy(""); }
+    finally { setUpload(null); await load(); await onChanged(); setBusy(""); }
   }
 
   // desktop files → Drive → working files; returns what each can show on the
@@ -106,9 +108,11 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     for (let i = 0; i < list.length; i++) {
       const f = list[i];
       setBusy(list.length > 1 ? `Uploading ${i + 1} of ${list.length}…` : "Uploading…");
+      setUpload({ at: i, of: list.length, name: f.name });
       const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", itemId: null, clientName: clientName || "Studio", projectTitle: "Studio", itemName: name, onProgress: undefined });
       const r = await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } });
       out.push({ driveId: up.fileId, name: f.name, picture: r.picture || null });
+      setUpload({ at: i + 1, of: list.length, name: f.name });
     }
     return out;
   }
@@ -223,7 +227,19 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
           <button onClick={onClose} disabled={!!busy} aria-label="Close" style={{ width: 40, height: 40, borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontSize: 20, cursor: "pointer", flex: "none" }}>×</button>
         </div>
 
-        {(busy || err) && (
+        {upload && (
+          <div role="status" aria-live="polite" style={{ position: "fixed", inset: 0, zIndex: 330, background: "rgba(10,10,10,.92)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16, padding: 20, textAlign: "center" }}>
+            <div style={{ fontSize: "clamp(28px,5vw,48px)", fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.02em" }}>
+              {upload.of > 1 ? <>Uploading <span style={{ color: C.amber }}>{Math.min(upload.at + 1, upload.of)}</span> / {upload.of}</> : "Uploading"}
+            </div>
+            <div style={{ width: "min(460px, 84vw)", height: 8, background: C.surface, borderRadius: 999, overflow: "hidden" }}>
+              <div style={{ width: `${Math.round((upload.at / upload.of) * 100)}%`, minWidth: 16, height: "100%", background: C.amber, transition: "width .3s" }} />
+            </div>
+            <div style={{ fontFamily: C.mono, fontSize: 11.5, color: C.faint, maxWidth: "84vw", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{upload.name}</div>
+            <div style={{ fontSize: 11, color: C.dim }}>Keep this tab open. Big PSDs take a moment.</div>
+          </div>
+        )}
+        {(err || (busy && !upload)) && (
           <div role={err ? "alert" : "status"} style={{ marginTop: 14, padding: "9px 12px", borderRadius: 10, fontSize: 13, border: `1px solid ${err ? C.red : C.line}`, background: C.surface, color: C.text }}>
             {err || busy}{err && <button onClick={() => setErr("")} style={{ marginLeft: 10, background: "none", border: "none", color: C.faint, cursor: "pointer", fontFamily: C.font }}>Dismiss</button>}
           </div>
