@@ -121,6 +121,8 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     const up = await uploadFiles(list);
     const pic = up.find(u => u.picture);
     if (pic && (card.images || []).length) { setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.picture, name: pic.name } }); }
+    // nothing showable (a PSD whose preview couldn't be made, an AI file): say so
+    else if (!pic) setErr(`Filed in working files. ${up.length === 1 ? "It has" : "They have"} no picture to show yet, so the card kept its mockup.`);
   });
   const takeOff = async (card: any) => {
     const published = card.added_in != null;
