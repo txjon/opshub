@@ -45,8 +45,8 @@ function fold(events: EventRow[], card: Card | null, releases: Map<string, strin
   if (answers.length) {
     const from = answers[0].from_verdict, to = answers[answers.length - 1].to_verdict;
     // a Pass isn't work to be called to (Jon, Nov 29), nor is taking one
-    // back; pulling an approval (As is → Pass) still is
-    const passOnly = (to === "pass" && from !== "asis") || (from === "pass" && to === null);
+    // back; a Pass that stops work (As is → Pass, Change → Pass) still is
+    const passOnly = (to === "pass" && from !== "asis" && from !== "change") || (from === "pass" && to === null);
     if (from !== to && !passOnly) {
       lines.push(to ? (from ? `${word(from)} → ${word(to)}` : word(to)) : `Took back ${word(from)}`);
       rank = Math.min(rank, to === "change" ? 1 : 3);
