@@ -94,11 +94,26 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     return r;
   };
   // one action at a time, its words on screen, errors shown, everything fresh after
-  async function run(words: string, fn: () => Promise<void>) {
-    if (busy) return;
-    setBusy(words); setErr("");
-    try { await fn(); } catch (e: any) { setErr(e?.message || "Something went wrong"); }
-    finally { setUpload(null); await load(); await onChanged(); setBusy(""); }
+  // Actions run one after another. Uploads queue (Jon, Nov 29: a second drop
+  // while the first is uploading must not be lost); anything else is
+  // refused while something runs, so a double click can't do it twice.
+  const chain = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(0);
+  const tally = useRef({ done: 0, total: 0 });         // files across every queued upload
+  function run(words: string, fn: () => Promise<void>, files = 0) {
+    if (!files && pending.current > 0) return;
+    if (pending.current === 0) setErr("");   // a fresh start clears the last error
+    pending.current++;
+    if (files) { tally.current.total += files; setUpload(u => ({ at: tally.current.done, of: tally.current.total, name: u?.name || "" })); }
+    chain.current = chain.current.then(async () => {
+      setBusy(words);
+      try { await fn(); } catch (e: any) { setErr(e?.message || "Something went wrong"); }
+      finally {
+        pending.current--;
+        await load(); await onChanged();
+        if (pending.current === 0) { setBusy(""); setUpload(null); tally.current = { done: 0, total: 0 }; }
+      }
+    });
   }
 
   // desktop files → Drive → working files; returns what each can show on the
@@ -107,16 +122,18 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     const out: { driveId: string; name: string; picture: string | null }[] = [];
     for (let i = 0; i < list.length; i++) {
       const f = list[i];
-      setBusy(list.length > 1 ? `Uploading ${i + 1} of ${list.length}…` : "Uploading…");
-      setUpload({ at: i, of: list.length, name: f.name });
+      setBusy("Uploading…");
+      setUpload({ at: tally.current.done, of: tally.current.total, name: f.name });
       const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", itemId: null, clientName: clientName || "Studio", projectTitle: "Studio", itemName: name, onProgress: undefined });
       const r = await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } });
       out.push({ driveId: up.fileId, name: f.name, picture: r.picture || null });
-      setUpload({ at: i + 1, of: list.length, name: f.name });
+      tally.current.done++;
+      setUpload({ at: tally.current.done, of: tally.current.total, name: f.name });
+      await load();   // it shows in working files the moment it lands
     }
     return out;
   }
-  const addWorking = (list: File[]) => run("Uploading…", async () => { await uploadFiles(list); });
+  const addWorking = (list: File[]) => run("Uploading…", async () => { await uploadFiles(list); }, list.length);
 
   // working files → new board cards (drafts until the publish)
   const toBoard = (ids: string[]) => run("Adding to the board…", async () => {
@@ -142,10 +159,10 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const dropOnCard = (card: any, list: File[]) => run("Uploading…", async () => {
     const up = await uploadFiles(list);
     const pic = up.find(u => u.picture);
-    if (pic && (card.images || []).length) { setUpload(null); setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.picture, name: pic.picture !== pic.driveId ? flatName(pic.name) : pic.name } }); }
+    if (pic && (card.images || []).length) { if (pending.current === 1) setUpload(null); setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.picture, name: pic.picture !== pic.driveId ? flatName(pic.name) : pic.name } }); }
     // nothing showable (a PSD whose preview couldn't be made, an AI file): say so
     else if (!pic) setErr(`Filed in working files. ${up.length === 1 ? "It has" : "They have"} no picture to show yet, so the card kept its mockup.`);
-  });
+  }, list.length);
   const takeOff = async (card: any) => {
     const published = card.added_in != null;
     if (!await confirm({ title: `Take ${card.name || "this card"} off the board?`, message: published ? "It leaves the client's Planner now (kept in history). Its files stay in Working files." : "It was never published, so it just goes. Its files stay in Working files.", confirmLabel: "Take it off", confirmColor: C.red })) return;
