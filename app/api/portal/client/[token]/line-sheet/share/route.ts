@@ -5,6 +5,7 @@ import { clientBoard, newImageId, verdictPatch } from "@/lib/line-sheets";
 import { createResumableUploadSession } from "@/lib/drive-resumable";
 import { getDriveToken, getOrCreateNestedFolder } from "@/lib/drive-token";
 import { createClient as createServerClient } from "@/lib/supabase/server";
+import { logPlannerEvent } from "@/lib/planner-events";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -78,12 +79,8 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     }
     if (!card) return NextResponse.json({ error: lastErr }, { status: 500 });
     await db.from("line_sheets").update({ updated_at: new Date().toISOString(), ...(staff ? {} : { client_updated_at: new Date().toISOString() }) } as never).eq("id", sheet.id);
-    if (!staff) {
-      try {
-        const { sendInternalMail } = await import("@/lib/internal-mail");
-        await sendInternalMail({ kind: "planner_share", client: name, title: title || "Untitled", note, pictures: files.length });
-      } catch {}
-    }
+    // the team hears through the client digest (lib/planner-events)
+    if (!staff) await logPlannerEvent(db, { sheet_id: sheet.id, item_id: card.id, kind: "share", note });
     return NextResponse.json({ ok: true, cardId: card.id, landed: note ? "change" : "concepts" });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Failed" }, { status: 500 });

@@ -3,6 +3,7 @@ import { createClient as createAdmin } from "@supabase/supabase-js";
 import { hubClientLookup } from "@/lib/hub-client";
 import { clientSheetView, clientBoard, boardReleases, verdictPatch, SETTABLE_VERDICTS, noteIsStale } from "@/lib/line-sheets";
 import { createClient as createServerClient } from "@/lib/supabase/server";
+import { logPlannerEvent } from "@/lib/planner-events";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +25,7 @@ export const dynamic = "force-dynamic";
 // Every client action stamps client_seen_version (mig 214), which retires
 // the item's NEW / UPDATED badge. HPD staff opening the client link (signed
 // into OpsHub in the same browser) never count as the client looking.
+// His answers and notes are logged for the client digest (lib/planner-events).
 const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 async function sheetFor(db: any, token: string) {
   const { data: client } = await hubClientLookup(db, token, "id, name, portal_features");
@@ -83,7 +85,10 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     const note = cleanNote(b.note);
     // a Change is only ever as good as its note: an empty one keeps the old
     if (!note && (item as any).client_verdict === "change") return NextResponse.json({ error: "Say what should change, or tap Change again to undo" }, { status: 400 });
-    return (await save({ client_note: note, client_note_version: note ? sheet.current_version : null })) || NextResponse.json({ ok: true, note });
+    const failed = await save({ client_note: note, client_note_version: note ? sheet.current_version : null });
+    if (failed) return failed;
+    if (!staff && note !== ((item as any).client_note || null)) await logPlannerEvent(db, { sheet_id: sheet.id, item_id: b.itemId, kind: "note", note });
+    return NextResponse.json({ ok: true, note });
   }
   const v = b.verdict ?? null;
   if (v !== null && !(SETTABLE_VERDICTS as readonly string[]).includes(v)) return NextResponse.json({ error: "Bad verdict" }, { status: 400 });
@@ -95,5 +100,9 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     if (!note && !hasCurrent) return NextResponse.json({ error: "Say what should change" }, { status: 400 });
   }
   const notePatch = note ? { client_note: note, client_note_version: sheet.current_version } : {};
-  return (await save({ ...verdictPatch(v, by, sheet.current_version), ...notePatch })) || NextResponse.json({ ok: true, verdict: v });
+  const failed = await save({ ...verdictPatch(v, by, sheet.current_version), ...notePatch });
+  if (failed) return failed;
+  const was = (item as any).client_verdict || null;
+  if (!staff && (was !== v || (note && note !== (item as any).client_note))) await logPlannerEvent(db, { sheet_id: sheet.id, item_id: b.itemId, kind: "verdict", from_verdict: was, to_verdict: v, note: note || null });
+  return NextResponse.json({ ok: true, verdict: v });
 }

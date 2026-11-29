@@ -4214,6 +4214,53 @@ export type Database = {
           { foreignKeyName: "payment_records_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] }
         ];
       };
+      planner_events: {
+        Row: {
+          id: string;
+          company_id: string | null;
+          sheet_id: string;
+          item_id: string | null;
+          kind: string;
+          from_verdict: string | null;
+          to_verdict: string | null;
+          note: string | null;
+          release_id: string | null;
+          at: string;
+          emailed_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          company_id?: string | null;
+          sheet_id: string;
+          item_id?: string | null;
+          kind: string;
+          from_verdict?: string | null;
+          to_verdict?: string | null;
+          note?: string | null;
+          release_id?: string | null;
+          at?: string;
+          emailed_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          company_id?: string | null;
+          sheet_id?: string;
+          item_id?: string | null;
+          kind?: string;
+          from_verdict?: string | null;
+          to_verdict?: string | null;
+          note?: string | null;
+          release_id?: string | null;
+          at?: string;
+          emailed_at?: string | null;
+        };
+        Relationships: [
+          { foreignKeyName: "planner_events_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] },
+          { foreignKeyName: "planner_events_sheet_id_fkey"; columns: ["sheet_id"]; isOneToOne: false; referencedRelation: "line_sheets"; referencedColumns: ["id"] },
+          { foreignKeyName: "planner_events_item_id_fkey"; columns: ["item_id"]; isOneToOne: false; referencedRelation: "line_sheet_items"; referencedColumns: ["id"] },
+          { foreignKeyName: "planner_events_release_id_fkey"; columns: ["release_id"]; isOneToOne: false; referencedRelation: "releases"; referencedColumns: ["id"] }
+        ];
+      };
       preorder_products: {
         Row: {
           id: string;
