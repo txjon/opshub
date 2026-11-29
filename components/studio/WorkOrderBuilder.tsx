@@ -16,12 +16,14 @@ type Img = { id: string; file_id: string | null; drive_file_id: string | null; f
 type Note = { id: string; sender_role: string; body: string; visibility?: string; created_at: string };
 // target = the design (art_brief) or the item (a job's run) this order hangs
 // off. Runs default to separations; designs to creative.
-type Props = { target: WoTarget; images: Img[]; notes?: Note[]; onClose: () => void; onCreated: (r: { id: string; url: string; emailSent: boolean; emailSkipped?: string | null }) => void };
+// picked = the Drive ids the caller already chose (a Planner folder's working
+// files, Nov 29): each is a canvas from the start and the pick-rail is gone.
+type Props = { target: WoTarget; images: Img[]; notes?: Note[]; picked?: string[]; onClose: () => void; onCreated: (r: { id: string; url: string; emailSent: boolean; emailSkipped?: string | null }) => void };
 
 const thumb = (id: string, size = 900) => `/api/files/thumbnail?id=${id}&thumb=1&size=${size}`;
 const previewIdOf = (im: Img) => { const m = /[?&]id=([^&]+)/.exec(im.file_url || ""); const id = m ? decodeURIComponent(m[1]) : null; return id && id !== im.drive_file_id ? id : null; };
 
-export default function WorkOrderBuilder({ target, images, notes = [], onClose, onCreated }: Props) {
+export default function WorkOrderBuilder({ target, images, notes = [], picked, onClose, onCreated }: Props) {
   const imgs = useMemo(() => images.filter(i => i.drive_file_id), [images]);
   const uploadOpts = { itemId: target.kind === "item" ? target.id : null, clientName: target.clientName || "Studio", projectTitle: target.kind === "item" ? (target.jobTitle || "Project") : "Studio", itemName: target.title || "Design" };
   const createUrl = target.kind === "item" ? "/api/studio/work-orders" : `/api/studio/briefs/${target.id}/work-orders`;
@@ -60,9 +62,12 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
   }, [production]);
   const toggleProdFile = (id: string) => setProdFiles(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   // Nothing is pre-selected: what goes to the designer is exactly what you tap
-  // (Jon, Aug 26: a hidden default set "could cause sending the wrong things").
-  const [spec, setSpec] = useState<BriefSpec>(() => ({ ...EMPTY_BRIEF, canvases: [], extras: [] }));
-  const [headline, setHeadline] = useState("");
+  // (Jon, Aug 26: a hidden default set "could cause sending the wrong things"),
+  // or exactly what the caller picked (a folder's chosen working files).
+  const [spec, setSpec] = useState<BriefSpec>(() => ({ ...EMPTY_BRIEF, extras: [],
+    canvases: (picked || []).map(id => imgs.find(i => i.drive_file_id === id)).filter(Boolean).map(im => ({ id: newPinId(), fileId: im!.file_id, driveId: im!.drive_file_id!, previewId: previewIdOf(im!), name: im!.file_name, note: "", pins: [] })) }));
+  // The one line that rules is gone (Jon, Nov 29: notes at the top say it);
+  // old orders still show theirs.
   const [instructions, setInstructions] = useState("");
   const [dueBy, setDueBy] = useState("");
   const [designerName, setDesignerName] = useState("");
@@ -75,7 +80,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
   const [confirm, confirmEl] = useConfirm();
   // Work in progress = pins, words, a date, a designer. Closing is × only —
   // never a stray click on the backdrop — and × asks first when there's work.
-  const dirty = spec.canvases.some(c => c.pins.length > 0 || (c.note || "").trim()) || !!headline.trim() || !!instructions.trim() || !!dueBy || !!designerName.trim() || !!designerEmail.trim();
+  const dirty = spec.canvases.some(c => c.pins.length > 0 || (c.note || "").trim()) || !!instructions.trim() || !!dueBy || !!designerName.trim() || !!designerEmail.trim();
   async function requestClose() {
     if (busy) return;
     if (dirty && !await confirm({ title: "Leave this work order?", message: "Your pins and notes here haven't been sent. Leaving throws them away.", confirmLabel: "Throw it away" })) return;
@@ -133,7 +138,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
     setBusy(true);
     try {
       const conversation = lines.filter(n => handLines.has(n.id)).map(n => ({ role: n.sender_role === "client" ? "client" : "us", text: n.body.trim(), at: n.created_at }));
-      const r = await fetch(createUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(target.kind === "item" ? { itemId: target.id } : {}), type, headline: headline.trim() || null, instructions: instructions.trim() || null, brief: { ...spec, conversation }, dueBy: dueBy || null, designerName: designerName.trim() || null, designerEmail: designerEmail.trim() || null }) }).then(x => x.json());
+      const r = await fetch(createUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(target.kind === "item" ? { itemId: target.id } : {}), type, headline: null, instructions: instructions.trim() || null, brief: { ...spec, conversation }, dueBy: dueBy || null, designerName: designerName.trim() || null, designerEmail: designerEmail.trim() || null }) }).then(x => x.json());
       if (r.error) { setErr(r.error); return; }
       onCreated({ id: r.workOrder.id, url: r.url, emailSent: !!r.emailSent, emailSkipped: r.emailSkipped || null });
     } finally { setBusy(false); }
@@ -146,9 +151,9 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
         {confirmEl}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, padding: "18px 22px 6px" }}>
           <div>
-            <div style={tag(H.faint, 9.5)}>Designer · Room 2</div>
-            <div style={{ fontSize: 18, fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.01em", marginTop: 2 }}>Send to designer</div>
-            <div style={{ fontSize: 11.5, color: H.faint, marginTop: 4 }}>{target.title || "Design"}{target.jobNumber ? ` · ${target.jobNumber}` : ""} · the client&rsquo;s name stays here</div>
+            <div style={tag(H.faint, 9.5)}>Send to designer</div>
+            <div style={{ fontSize: 22, fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.01em", marginTop: 2 }}>{target.title || "Design"}</div>
+            <div style={{ fontSize: 11.5, color: H.faint, marginTop: 4 }}>{target.jobNumber ? `${target.jobNumber} · ` : ""}the designer never sees the client&rsquo;s name</div>
           </div>
           <button onClick={requestClose} aria-label="Close" style={{ background: "none", border: "none", color: H.dim, fontSize: 26, cursor: "pointer", lineHeight: 1 }}>×</button>
         </div>
@@ -192,7 +197,13 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
           </>
         ) : (
           <>
+        {/* the big note first: it's what the designer reads first */}
         <div style={{ padding: "16px 22px 0" }}>
+          <label style={lbl}>Notes for the designer</label>
+          <textarea value={instructions} onChange={e => setInstructions(e.target.value)} rows={4} placeholder="What we need, the vibe, colors, format. Notes on one image go under that image." style={{ ...inp, resize: "vertical", fontSize: 14 }} />
+        </div>
+
+        {!picked && <div style={{ padding: "16px 22px 0" }}>
           <label style={lbl}>What goes to the designer · {spec.canvases.length ? `${spec.canvases.length} image${spec.canvases.length === 1 ? "" : "s"}` : "tap to add"} · pins are optional</label>
           <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4, alignItems: "center" }}>
               {imgs.map(im => { const on = isCanvas(im.drive_file_id!); return (
@@ -210,7 +221,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
               <input ref={refIn} type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) addReference(f); if (refIn.current) refIn.current.value = ""; }} />
               <button type="button" disabled={addingRef} onClick={() => refIn.current?.click()} style={{ ...ghostBtn, flexShrink: 0, color: H.blue, borderColor: "rgba(143,199,216,.4)", opacity: addingRef ? 0.6 : 1 }}>{addingRef ? "Uploading…" : "+ New reference"}</button>
           </div>
-        </div>
+        </div>}
 
         {spec.canvases.map((c, i) => (
           <div key={c.id} style={{ margin: "14px 22px 0", padding: 12, background: H.ink, border: `1px solid ${H.line2}`, borderRadius: 14 }}>
@@ -222,13 +233,6 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
             <PinBrief canvas={c} imgSrc={(id, size) => thumb(id, size || 900)} onChange={next => setSpec(s => ({ ...s, canvases: s.canvases.map(x => x.id === c.id ? next : x) }))} onUploadImage={uploadPinImage} />
           </div>
         ))}
-
-        <div style={{ padding: "16px 22px 0" }}>
-          <label style={lbl}>The one line that rules <span style={{ color: H.faint }}>(optional)</span></label>
-          <input value={headline} onChange={e => setHeadline(e.target.value)} placeholder="e.g. KEEP EXACT STYLE" style={{ ...inp, fontSize: 15, fontWeight: 800, textTransform: "uppercase" }} />
-          <label style={{ ...lbl, marginTop: 12 }}>Notes <span style={{ color: H.faint }}>(optional)</span></label>
-          <textarea value={instructions} onChange={e => setInstructions(e.target.value)} rows={3} placeholder="Anything the pins don't say — vibe, colors, format…" style={{ ...inp, resize: "vertical" }} />
-        </div>
 
         {lines.length > 0 && (
           <div style={{ padding: "16px 22px 0" }}>
@@ -265,7 +269,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], onClose, 
         {err && <div style={{ padding: "12px 22px 0", fontSize: 12, color: H.red }}>{err}</div>}
         <div style={{ padding: "16px 22px 20px", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 11, color: H.faint }}>{production ? `${prodFiles.size} file${prodFiles.size === 1 ? "" : "s"} · one note` : `${handing} image${handing === 1 ? "" : "s"} · ${spec.canvases.reduce((n, c) => n + c.pins.length, 0)} pins`}</span>
-          <button disabled={busy} onClick={go} style={{ ...primaryBtn, marginLeft: "auto", padding: "13px 24px", opacity: busy ? 0.6 : 1 }}>{busy ? "Sending…" : designerEmail.trim() ? "Send the work order →" : "Create + copy the link →"}</button>
+          <button disabled={busy} onClick={go} style={{ ...primaryBtn, marginLeft: "auto", padding: "13px 24px", opacity: busy ? 0.6 : 1 }}>{busy ? "Sending…" : designerEmail.trim() ? "Send to designer →" : "Make the link →"}</button>
         </div>
       </div>
     </div>

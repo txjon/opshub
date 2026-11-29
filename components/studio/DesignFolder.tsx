@@ -56,7 +56,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const [over, setOver] = useState<string | null>(null);        // the drop target under a drag
   const [bringing, setBringing] = useState(false);              // the "bring in a card" picker
   const [title, setTitle] = useState("");
-  const [request, setRequest] = useState<string | null>(null);  // the design id the designer request is open on
+  const [request, setRequest] = useState<{ design: string; picks: string[] } | null>(null);  // the designer request: its design and the Drive ids going
   const [notice, setNotice] = useState("");
   const [confirm, confirmEl] = useConfirm();
   const fileIn = useRef<HTMLInputElement | null>(null);
@@ -158,15 +158,26 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     run("Deleting…", async () => { await post({ removeFile: f.id }); });
   };
   const saveTitle = () => { const t = title.trim(); if (t && t !== name) run("Saving…", async () => { await post({ title: t }); }); else setTitle(folder?.design?.title || ""); };
-  // the designer request: the design made if needed, the board's mockups in its files
+  // The designer request (Jon, Nov 29): the working files you picked go,
+  // each one an image to pin and draw on. Nothing picked = the board's
+  // current mockups (added to the working files first, so they're the
+  // design's own files).
   const startRequest = () => run("Getting the request ready…", async () => {
     const design = folder?.design?.id || (await post({ title: name })).design;
-    const have = new Set(files.flatMap(f => [f.driveId, f.picture]).filter(Boolean));
-    for (const c of cards) {
-      const face = c.images?.[0];
-      if (face?.driveId && !have.has(face.driveId)) { await post({ addFile: { driveId: face.driveId, name: flatName(face.name || `${c.name || "mockup"}.png`), mime: "image/png" } }); have.add(face.driveId); }
+    let picks = picked.map(id => files.find(f => f.id === id)?.driveId).filter(Boolean) as string[];
+    if (!picks.length) {
+      const have = new Map(files.flatMap(f => [[f.driveId, f.driveId], ...(f.picture ? [[f.picture, f.driveId]] : [])] as [string, string][]));
+      for (const c of cards) {
+        const face = c.images?.[0]; if (!face?.driveId) continue;
+        if (!have.has(face.driveId)) { await post({ addFile: { driveId: face.driveId, name: flatName(face.name || `${c.name || "mockup"}.png`), mime: "image/png" } }); have.set(face.driveId, face.driveId); }
+        picks.push(have.get(face.driveId)!);
+      }
     }
-    setRequest(design);
+    picks = Array.from(new Set(picks));
+    if (!picks.length) throw new Error("Add a working file first, then tap it to send it");
+    await load();   // the builder opens on the fresh list, the added mockups in it
+    setPicked([]);
+    setRequest({ design, picks });
   });
   const togglePick = (id: string) => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
 
@@ -272,7 +283,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
         </div>
 
         <div style={{ textAlign: "center", fontSize: 12, color: picked.length ? C.amber : C.faint, margin: "14px 0 0", fontWeight: picked.length ? 700 : 400 }}>
-          {picked.length ? `${picked.length} picked. Drag them down, tap + Add to the board, or tap a card to swap its mockup.` : "↓ Drag down to show the client ↓"}
+          {picked.length ? `${picked.length} picked. Drag them down to the board, tap a card to swap its mockup, or Send to designer below.` : "↓ Drag down to show the client ↓"}
         </div>
 
         {/* ON THE BOARD */}
@@ -311,15 +322,16 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
           </div>
         </div>
 
-        {!archived && (
+        {!archived && (<>
           <button onClick={startRequest} disabled={!!busy}
             style={{ width: "100%", marginTop: 22, padding: "15px 0", borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
-            Send to designer
+            {picked.length ? `Send ${picked.length} to designer` : "Send to designer"}
           </button>
-        )}
+          <div style={{ ...sub, textAlign: "center", marginTop: 6 }}>{picked.length ? "The picked working files go, ready to pin and draw on." : "Tap working files to pick what goes. Nothing picked sends the board's mockups."}</div>
+        </>)}
         {notice && <div role="status" style={{ marginTop: 10, fontSize: 12.5, color: C.text, textAlign: "center" }}>{notice}</div>}
         {request && (
-          <WorkOrderBuilder target={{ kind: "brief", id: request, title: name, clientName }}
+          <WorkOrderBuilder target={{ kind: "brief", id: request.design, title: name, clientName }} picked={request.picks}
             images={files.map(f => ({ id: `file-${f.id}`, file_id: f.id, drive_file_id: f.driveId, file_url: thumb(f.picture || f.driveId, 900), file_name: f.name, reaction: null }))}
             notes={asks.map(c => ({ id: `ask-${c.id}`, sender_role: "client", body: `${numberOf(c) ? `#${numberOf(c)} ` : ""}${c.name || ""}: ${c.client_note}`, visibility: "client", created_at: c.client_verdict_at || new Date().toISOString() }))}
             onClose={() => setRequest(null)}

@@ -97,19 +97,20 @@ export default function DesignerPage({ params }: { params: { token: string } }) 
 
       {wo.headline && <div style={{ marginTop: 22, textAlign: "center", fontSize: "clamp(18px,3.5vw,26px)", fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.02em", background: H.blue, color: H.ink, borderRadius: 10, padding: "12px 16px" }}>{wo.headline}</div>}
 
-      {spec.canvases.map((c, i) => (
-        <section key={c.id} style={{ marginTop: 22, padding: 12, background: H.panel, border: `1px solid ${H.line}`, borderRadius: 16, minWidth: 0, overflow: "hidden" }}>
-          <div style={{ ...tag(H.amber, 9), marginBottom: 8 }}>{spec.canvases.length > 1 ? `Reference ${i + 1}` : "The reference"} · {c.pins?.length || 0} pin{(c.pins?.length || 0) === 1 ? "" : "s"}</div>
-          <PinBrief canvas={c} readOnly imgSrc={img} downloadHref={dl(c.driveId)} downloadSrc={dl} onOpenImage={(id, name, caption) => setLit({ src: img(id, 1600), downloadHref: dl(id), name, caption })} />
-        </section>
-      ))}
-
+      {/* the big note first (Jon, Nov 29), then each image with its note and marks */}
       {wo.instructions && (
-        <section style={{ marginTop: 18, padding: "14px 16px", background: H.panel, border: `1px solid ${H.line}`, borderRadius: 16 }}>
+        <section style={{ marginTop: 22, padding: "14px 16px", background: H.panel, border: `1px solid ${H.line}`, borderRadius: 16 }}>
           <div style={{ ...tag(H.faint, 9), marginBottom: 6 }}>Notes</div>
           <div style={{ fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{wo.instructions}</div>
         </section>
       )}
+
+      {spec.canvases.map((c, i) => (
+        <section key={c.id} style={{ marginTop: 22, padding: 12, background: H.panel, border: `1px solid ${H.line}`, borderRadius: 16, minWidth: 0, overflow: "hidden" }}>
+          <div style={{ ...tag(H.amber, 9), marginBottom: 8 }}>{spec.canvases.length > 1 ? `Image ${i + 1}` : "The image"} · {c.pins?.length || 0} mark{(c.pins?.length || 0) === 1 ? "" : "s"}</div>
+          <PinBrief canvas={c} readOnly imgSrc={img} downloadHref={dl(c.driveId)} downloadSrc={dl} onOpenImage={(id, name, caption) => setLit({ src: img(id, 1600), downloadHref: dl(id), name, caption })} />
+        </section>
+      ))}
 
       {(spec.conversation || []).length > 0 && (
         <section style={{ marginTop: 18, padding: "14px 16px", background: H.panel, border: `1px solid ${H.line}`, borderRadius: 16 }}>

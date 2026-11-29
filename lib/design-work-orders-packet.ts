@@ -59,7 +59,7 @@ export async function packetHtml(wo: DesignWorkOrder, t: ResolvedTarget, message
         </div>
         <div class="right">
           ${c.pins.length ? `<div class="eyebrow">${c.pins.length} pin${c.pins.length === 1 ? "" : "s"}</div><ol class="pins">${c.pins.map((p, n) => `<li><span class="n">${n + 1}</span><div><div class="txt">${esc(p.text || (p.driveId ? "Use this image here." : p.path ? "See the drawing." : ""))}</div>${p.driveId && img[p.driveId] ? `<div class="swap"><img src="${img[p.driveId]}" /><span class="mono">${esc((p.name || "").slice(0, 34))}</span></div>` : ""}</div></li>`).join("")}</ol>` : `<div class="eyebrow">No pins — see the notes</div>`}
-          ${last ? notesBlock + convoBlock + filesBlock : ""}
+          ${i === 0 ? notesBlock : ""}${last ? convoBlock + filesBlock : ""}
         </div>
       </div>
       <div class="foot">Snapshot — the work order page is the live brief. Deliver there.${spec.canvases.length > 1 ? ` · page ${i + 1} of ${spec.canvases.length}` : ""}</div>

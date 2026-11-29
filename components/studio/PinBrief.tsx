@@ -161,7 +161,7 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
           {downloadHref && <a href={downloadHref} style={{ ...tag(H.green, 9.5), textDecoration: "none", marginLeft: "auto" }}>↓ Download original</a>}
         </div>
         {!readOnly ? (
-          <input value={canvas.note || ""} onChange={e => onChange?.({ ...canvas, note: e.target.value })} placeholder="Note on this image (optional) — e.g. keep exact style" style={{ ...inp, marginTop: 8, fontSize: 12.5 }} />
+          <input value={canvas.note || ""} onChange={e => onChange?.({ ...canvas, note: e.target.value })} placeholder="Note on this image, e.g. keep the exact style" style={{ ...inp, marginTop: 8, fontSize: 12.5 }} />
         ) : canvas.note ? (
           <div style={{ marginTop: 8, fontSize: 14, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.02em", color: H.text }}>{canvas.note}</div>
         ) : null}
