@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, asIsLocked } from "@/lib/line-sheets";
+import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, asIsLocked, sheetOrder } from "@/lib/line-sheets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -186,6 +186,16 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const version = (sh as any)?.current_version || 0;
     const note = String(b.note || "").replace(/\s*\n\s*/g, " ").trim().slice(0, 500) || null;
     if (v === "change" && !note) return NextResponse.json({ error: "Say what should change" }, { status: 400 });
+    // an As is card already on the order stays As is here: its art is with
+    // production now, and a new version would never reach the order (it
+    // only takes cards it doesn't have yet)
+    if ((item as any).client_verdict === "asis" && v !== "asis") {
+      const order = await sheetOrder(db, params.id);
+      if (order && ((order.type_meta?.line_sheet_item_ids || []) as string[]).includes(b.id)) {
+        const no = (item as any).item_no != null ? `#${String((item as any).item_no).padStart(2, "0")}` : "This card";
+        return NextResponse.json({ error: `${no} is on ${order.job_number || "the order"}. Change its art on the order.` }, { status: 409 });
+      }
+    }
     Object.assign(patch, verdictPatch(v, "hpd", version));
     if (note) { patch.client_note = note; patch.client_note_version = version; }
   } else if (b.note !== undefined) {

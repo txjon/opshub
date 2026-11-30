@@ -5,6 +5,7 @@ import { createClient as createAdmin } from "@supabase/supabase-js";
 import { mergeJobTypeMeta } from "@/lib/job-type-meta";
 import { logJobActivityServer } from "@/lib/notify-server";
 import { imageFileBases } from "@/lib/line-sheet-zip";
+import { sheetOrder } from "@/lib/line-sheets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,12 +23,6 @@ export const dynamic = "force-dynamic";
 // Items are NOT art-approved: an As is on a comp isn't a print proof.
 const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
-async function sheetOrder(db: any, sheetId: string) {
-  const { data } = await db.from("jobs").select("id, job_number, type_meta, phase")
-    .eq("type_meta->>line_sheet_id", sheetId).neq("phase", "cancelled")
-    .order("created_at", { ascending: true }).limit(1);
-  return ((data || []) as any[])[0] || null;
-}
 async function goodToGo(db: any, sheetId: string) {
   const { data } = await db.from("line_sheet_items").select("*").eq("sheet_id", sheetId)
     // published only: a draft (e.g. an approved Studio import) hasn't been

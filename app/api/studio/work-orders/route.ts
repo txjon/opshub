@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 // GET          → THE DESK: every live work order across designs AND runs (open
 //                + accepted in the last 3 days), company-scoped.
 // GET ?jobId=  → the orders on one job (the job page's list).
+// GET ?briefId= → the orders on one design (a Planner card's folder).
 // POST         → hand an ITEM to a designer: { itemId, type, headline?,
 //                instructions?, brief, dueBy?, designerName?, designerEmail? }.
 async function me() {
@@ -38,6 +39,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ workOrders: ((data || []) as any[]).map(shape) });
   }
   const company = await getActiveCompany();
+  const briefId = req.nextUrl.searchParams.get("briefId");
+  if (briefId) {
+    const { data, error } = await db.from("design_work_orders").select(SEL).eq("brief_id", briefId).order("created_at", { ascending: false });
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ workOrders: ((data || []) as any[]).filter(w => w.art_briefs?.clients?.company_id === company.id).map(shape) });
+  }
   const since = new Date(Date.now() - 3 * 86400000).toISOString();
   const { data } = await db.from("design_work_orders").select(SEL)
     .or(`state.in.(out,delivered,in_revision),and(state.eq.accepted,updated_at.gte.${since})`)

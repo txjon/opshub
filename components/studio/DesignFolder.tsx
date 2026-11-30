@@ -20,6 +20,9 @@ import { LS as C } from "@/components/LineSheetView";
 import { useConfirm } from "@/components/useConfirm";
 import { noteIsStale, asIsLocked } from "@/lib/line-sheets";
 import WorkOrderBuilder from "@/components/studio/WorkOrderBuilder";
+import WorkOrderPanel from "@/components/studio/WorkOrderPanel";
+import { H, fmtDue, ago } from "@/lib/studio-theme";
+import { woState, woWho, woTypeLabel, isOpenWo } from "@/lib/design-work-orders";
 
 type WFile = { id: string; name: string; mime: string | null; driveId: string; picture: string | null; who: "hpd" | "designer" | "client"; at: string };
 type Folder = { design: { id: string; title: string | null } | null; files: WFile[]; cardIds: string[] };
@@ -58,6 +61,12 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const [title, setTitle] = useState("");
   const [request, setRequest] = useState<{ design: string; picks: string[] } | null>(null);  // the designer request: its design and the Drive ids going
   const [notice, setNotice] = useState("");
+  // the design's designer orders (Jon, Nov 29: a folder with an order out
+  // shows it, and opens it to edit the brief, reply, accept or pull)
+  const [orders, setOrders] = useState<any[]>([]);
+  const [openWo, setOpenWo] = useState<string | null>(null);
+  const [showPulled, setShowPulled] = useState(false);
+  const woDirty = useRef(false);
   // an upload owns the screen, centred, like dropping on the board does
   const [upload, setUpload] = useState<{ at: number; of: number; name: string } | null>(null);
   const [confirm, confirmEl] = useConfirm();
@@ -70,14 +79,22 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     if (j.error) { setErr(j.error); return; }
     setFolder(j); setTitle(j.design?.title || "");
     setPicked(p => p.filter(id => (j.files as WFile[]).some(f => f.id === id)));
+    if (j.design?.id) {
+      const w = await fetch(`/api/studio/work-orders?briefId=${encodeURIComponent(j.design.id)}`).then(r => r.json()).catch(() => ({}));
+      if (Array.isArray(w.workOrders)) setOrders(w.workOrders);
+    } else setOrders([]);
+  };
+  const closeWo = async () => {
+    if (woDirty.current && !await confirm({ title: "Leave without saving?", message: "Your edits to this order aren't saved yet.", confirmLabel: "Leave", confirmColor: C.red })) return;
+    woDirty.current = false; setOpenWo(null); await load();
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [cardId]);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy && !bringing && !request) onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy && !bringing && !request && !openWo) onClose(); };
     window.addEventListener("keydown", esc);
     const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
     return () => { window.removeEventListener("keydown", esc); document.body.style.overflow = prev; };
-  }, [busy, bringing, request, onClose]);
+  }, [busy, bringing, request, openWo, onClose]);
 
   const anchor = items.find(i => i.id === cardId);
   const cards = (folder?.cardIds || [cardId]).map(id => items.find(i => i.id === id)).filter((i: any) => i && !i.dropped) as any[];
@@ -364,13 +381,43 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
           </div>
         </div>
 
-        {!archived && (<>
+        {/* the designer orders on this design: tap one to edit its brief, reply, accept or pull it */}
+        {orders.length > 0 && (() => {
+          const shown = orders.filter(w => w.state !== "killed"), pulled = orders.filter(w => w.state === "killed");
+          const row = (w: any) => { const st = woState(w); return (
+            <button key={w.id} onClick={() => setOpenWo(w.id)}
+              style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left", background: C.panel, border: `2px solid ${st.unread ? C.amber : C.line2}`, borderRadius: 12, padding: "8px 14px 8px 8px", cursor: "pointer", color: C.text, fontFamily: C.font, opacity: w.state === "killed" ? 0.5 : 1 }}>
+              <span style={{ width: 48, height: 48, borderRadius: 8, overflow: "hidden", background: "#fff", flexShrink: 0 }}>{w._thumb && <Thumb id={w._thumb} fit="cover" size={300} />}</span>
+              <span style={{ minWidth: 0, flex: 1 }}>
+                <span style={{ display: "block", fontSize: 10.5, fontWeight: 900, letterSpacing: "0.1em", textTransform: "uppercase", color: st.color }}>{st.unread ? "● " : ""}{st.label}{st.late ? " · late" : ""}</span>
+                <span style={{ display: "block", fontSize: 13, fontWeight: 700, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{woWho(w)} · {woTypeLabel(w.type)}</span>
+                <span style={{ display: "block", fontSize: 11.5, color: C.faint, marginTop: 1 }}>{w.last_designer_at ? `their last word ${ago(w.last_designer_at)}` : `sent ${ago(w.created_at)}`}{w.due_by ? ` · due ${fmtDue(w.due_by)}` : ""}</span>
+              </span>
+              <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: C.dim, flexShrink: 0 }}>Open ›</span>
+            </button>
+          ); };
+          return (
+            <div style={{ marginTop: 22 }}>
+              <div style={{ ...label, marginBottom: 8 }}>Designer orders</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {shown.map(row)}
+                {pulled.length > 0 && <button onClick={() => setShowPulled(v => !v)} style={{ alignSelf: "flex-start", background: "none", border: "none", color: C.faint, fontSize: 11.5, cursor: "pointer", fontFamily: C.font, padding: "2px 0" }}>{pulled.length} pulled · {showPulled ? "hide" : "show"}</button>}
+                {showPulled && pulled.map(row)}
+              </div>
+            </div>
+          );
+        })()}
+
+        {!archived && (() => {
+          // an order already out: the folder leads with it, a new one is the second move
+          const live = orders.some(w => isOpenWo(w.state));
+          return (<>
           <button onClick={startRequest} disabled={!!busy}
-            style={{ width: "100%", marginTop: 22, padding: "15px 0", borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
-            {picked.length ? `Send ${picked.length} to designer` : "Send to designer"}
+            style={{ width: "100%", marginTop: live ? 12 : 22, padding: live ? "12px 0" : "15px 0", borderRadius: 999, border: live ? `1.5px solid ${C.line}` : "none", background: live ? "transparent" : C.amber, color: live ? C.text : C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
+            {picked.length ? `Send ${picked.length} to ${live ? "another " : ""}designer` : live ? "Send another order" : "Send to designer"}
           </button>
-          <div style={{ ...sub, textAlign: "center", marginTop: 6 }}>{picked.length ? "The picked working files go, ready to pin and draw on." : "Tap working files to pick what goes. Nothing picked sends the board's mockups."}</div>
-        </>)}
+          <div style={{ ...sub, textAlign: "center", marginTop: 6 }}>{live && !picked.length ? "To add references or marks to the order that's out, open it above." : picked.length ? "The picked working files go, ready to pin and draw on." : "Tap working files to pick what goes. Nothing picked sends the board's mockups."}</div>
+        </>); })()}
         {notice && <div role="status" style={{ marginTop: 10, fontSize: 12.5, color: C.text, textAlign: "center" }}>{notice}</div>}
         {request && (
           <WorkOrderBuilder target={{ kind: "brief", id: request.design, title: name, clientName }} picked={request.picks}
@@ -383,6 +430,22 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
               else { try { await navigator.clipboard.writeText(r.url); setNotice("Request made, link copied. Paste it to the designer."); } catch { setNotice(`Request made. The link: ${r.url}`); } }
               await load();
             }} />
+        )}
+
+        {openWo && folder?.design?.id && (
+          <div onClick={e => { if (e.target === e.currentTarget) closeWo(); }} style={{ position: "fixed", inset: 0, zIndex: 320, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "34px 14px", overflowY: "auto" }}>
+            <div role="dialog" aria-label="Designer order" style={{ background: H.panel, border: `1px solid ${H.line}`, borderRadius: 20, width: "100%", maxWidth: 860, overflow: "hidden", color: H.text, fontFamily: H.font }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 22px 8px", borderBottom: `1px solid ${H.line2}` }}>
+                <button onClick={closeWo} style={{ background: "none", border: "none", color: H.text, fontSize: 15, fontWeight: 900, textTransform: "uppercase", cursor: "pointer", fontFamily: H.font, padding: 0 }}>‹ {name}</button>
+                <button onClick={closeWo} aria-label="Close" style={{ marginLeft: "auto", background: "none", border: "none", color: H.dim, fontSize: 26, cursor: "pointer", lineHeight: 1 }}>×</button>
+              </div>
+              <WorkOrderPanel key={openWo} woId={openWo} inline
+                target={{ kind: "brief", id: folder.design.id, title: name, clientName }}
+                images={files.map(f => ({ id: `file-${f.id}`, file_id: f.id, drive_file_id: f.driveId, file_url: thumb(f.picture || f.driveId, 900), file_name: f.name }))}
+                notes={asks.map(c => ({ id: `ask-${c.id}`, sender_role: "client", body: `${numberOf(c) ? `#${numberOf(c)} ` : ""}${c.name || ""}: ${c.client_note}`, visibility: "client", created_at: c.client_verdict_at || new Date().toISOString() }))}
+                onClose={closeWo} onChanged={load} onDirty={d => { woDirty.current = d; }} />
+            </div>
+          </div>
         )}
 
         {/* bring another card in as a variant of this design (tap again to send it back out) */}
