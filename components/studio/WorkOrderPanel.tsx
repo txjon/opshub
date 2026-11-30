@@ -132,7 +132,11 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
     try { const r = await fetch(`/api/studio/work-orders/${woId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ headline: draft.headline.trim() || null, instructions: draft.instructions.trim() || null, dueBy: draft.dueBy || null, brief: draft.brief }) }).then(x => x.json()); if (r.error) { setErr(r.error); return; } setEditing(false); setDraft(null); await refresh(); }
     finally { setBusy(false); }
   }
-  async function uploadPinImage(f: File) { const up = await uploadRef(f); return { driveId: up.fileId as string, name: f.name }; }
+  // a pin's picture from the computer is filed on the design too (a working
+  // file), so it doesn't live only inside this order
+  async function uploadPinImage(f: File) { const up = await uploadRef(f); if (target.kind === "brief") await registerReference(up, f); setPct(""); return { driveId: up.fileId as string, name: f.name }; }
+  // what "+ image" on a pin can pick: the design's files that show as a picture
+  const library = images.filter(im => im.drive_file_id && (previewIdOf(im) || /\.(png|jpe?g|gif|webp)$/i.test(im.file_name || ""))).map(im => ({ driveId: (previewIdOf(im) || im.drive_file_id)!, name: im.file_name }));
   // × only (the backdrop never closes this), and × asks first when there's
   // an unsaved brief edit or an unsent reply.
   const dirty = editing || !!note.trim() || !!staged;
@@ -143,15 +147,20 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
     if (dirty && !await confirm({ title: "Leave this order?", message: editing ? "Your brief edits haven't been saved. Leaving throws them away." : "Your reply hasn't been sent. Leaving throws it away.", confirmLabel: "Throw it away" })) return;
     onClose();
   }
-  // A NEW reference to pin on: browser → Drive, registered as a real (internal)
-  // brief file so it lives with the design, then it's a canvas.
+  // A file of ours registered on the target so it lives with it: an internal
+  // brief file (a design's working file) or an item file (client art).
+  async function registerReference(up: any, f: File): Promise<string | null> {
+    if (target.kind === "item") { const { data } = await createClient().from("item_files").insert({ item_id: target.id, file_name: f.name, stage: "client_art", drive_file_id: up.fileId, drive_link: up.webViewLink, mime_type: f.type || null, file_size: f.size, approval: "none" } as any).select("id").single(); return (data as any)?.id || null; }
+    const reg = await fetch(`/api/studio/briefs/${target.id}/files`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileId: up.fileId, webViewLink: up.webViewLink, fileName: f.name, mimeType: f.type || null, fileSize: f.size, visibility: "internal" }) }).then(r => r.json()).catch(() => ({}));
+    return reg?.fileRowId || null;
+  }
+  // A NEW reference to pin on: browser → Drive, registered (above) so it
+  // lives with the design, then it's a canvas.
   async function addReference(f: File) {
     if (!draft) return; setAddingRef(true); setErr("");
     try {
       const up = await uploadRef(f);
-      let fileId: string | null = null;
-      if (target.kind === "item") { const { data } = await createClient().from("item_files").insert({ item_id: target.id, file_name: f.name, stage: "client_art", drive_file_id: up.fileId, drive_link: up.webViewLink, mime_type: f.type || null, file_size: f.size, approval: "none" } as any).select("id").single(); fileId = (data as any)?.id || null; }
-      else { const reg = await fetch(`/api/studio/briefs/${target.id}/files`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileId: up.fileId, webViewLink: up.webViewLink, fileName: f.name, mimeType: f.type || null, fileSize: f.size, visibility: "internal" }) }).then(r => r.json()).catch(() => ({})); fileId = reg?.fileRowId || null; }
+      const fileId = await registerReference(up, f);
       setDraft(d => d ? { ...d, brief: { ...d.brief, canvases: [...d.brief.canvases, { id: newPinId(), fileId, driveId: up.fileId, previewId: null, name: f.name, note: "", pins: [] }] } } : d);
     } catch (e: any) { setErr(e?.message || "Couldn't add that reference."); }
     finally { setAddingRef(false); setPct(""); }
@@ -262,7 +271,7 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
                   <span style={tag(H.amber, 9)}>Canvas {i + 1}</span>
                   {editing && <button type="button" onClick={() => demote(c.id)} style={{ marginLeft: "auto", background: "none", border: "none", color: H.faint, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font }}>Not a canvas</button>}
                 </div>
-                <PinBrief canvas={c} imgSrc={(id, size) => thumb(id, size || 900)} readOnly={!editing} onOpenImage={(id, name, caption) => setLit({ src: thumb(id, 1600), downloadHref: dlOf(id, name), name, caption })} onChange={next => draft && setDraft({ ...draft, brief: { ...draft.brief, canvases: draft.brief.canvases.map(x => x.id === c.id ? next : x) } })} onUploadImage={uploadPinImage} />
+                <PinBrief canvas={c} imgSrc={(id, size) => thumb(id, size || 900)} readOnly={!editing} onOpenImage={(id, name, caption) => setLit({ src: thumb(id, 1600), downloadHref: dlOf(id, name), name, caption })} onChange={next => draft && setDraft({ ...draft, brief: { ...draft.brief, canvases: draft.brief.canvases.map(x => x.id === c.id ? next : x) } })} onUploadImage={uploadPinImage} library={library} />
               </div>
             ))}
             {(spec.conversation || []).length > 0 && !editing && (

@@ -115,10 +115,15 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
     if (isCanvas(id)) setSpec(s => ({ ...s, canvases: s.canvases.filter(c => c.driveId !== id) }));
     else setSpec(s => ({ ...s, canvases: [...s.canvases, { id: newPinId(), fileId: im.file_id, driveId: id, previewId: previewIdOf(im), name: im.file_name, note: "", pins: [] }] }));
   }
+  // a pin's picture from the computer is filed on the design too (a working
+  // file), so it doesn't live only inside the order
   async function uploadPinImage(f: File) {
     const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "image/png", ...uploadOpts, onProgress: undefined });
+    if (target.kind === "brief") await registerReference(up, f);
     return { driveId: up.fileId as string, name: f.name };
   }
+  // what "+ image" on a pin can pick: the target's files that show as a picture
+  const library = useMemo(() => imgs.filter(im => previewIdOf(im) || /\.(png|jpe?g|gif|webp)$/i.test(im.file_name || "")).map(im => ({ driveId: (previewIdOf(im) || im.drive_file_id)!, name: im.file_name })), [imgs]);
   async function go() {
     setErr("");
     if (production) {
@@ -230,7 +235,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
               <span style={{ fontSize: 10.5, color: H.faint }}>{c.pins.length ? `${c.pins.length} pin${c.pins.length === 1 ? "" : "s"}` : "tap to pin, drag to draw, or send it as-is"}</span>
               {!(picked && spec.canvases.length === 1) && <button type="button" onClick={() => setSpec(s => ({ ...s, canvases: s.canvases.filter(x => x.id !== c.id) }))} style={{ marginLeft: "auto", background: "none", border: "none", color: H.faint, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font }}>Take it out</button>}
             </div>
-            <PinBrief canvas={c} imgSrc={(id, size) => thumb(id, size || 900)} onChange={next => setSpec(s => ({ ...s, canvases: s.canvases.map(x => x.id === c.id ? next : x) }))} onUploadImage={uploadPinImage} />
+            <PinBrief canvas={c} imgSrc={(id, size) => thumb(id, size || 900)} onChange={next => setSpec(s => ({ ...s, canvases: s.canvases.map(x => x.id === c.id ? next : x) }))} onUploadImage={uploadPinImage} library={library} />
           </div>
         ))}
 

@@ -20,13 +20,16 @@ type Props = {
   readOnly?: boolean;
   onChange?: (c: BriefCanvas) => void;
   onUploadImage?: (file: File) => Promise<{ driveId: string; name: string }>;
+  library?: { driveId: string; name: string | null }[];  // pictures already on the design (its working files): "+ image" picks from these first
   downloadHref?: string | null;                          // designer side: the original, full-res
   downloadSrc?: (driveId: string) => string;             // designer side: full-res link for a pin's swap-in
   onOpenImage?: (driveId: string, name?: string | null, caption?: string | null) => void;  // read-only tap → lightbox
 };
-export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadImage, downloadHref, downloadSrc, onOpenImage }: Props) {
+export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadImage, library = [], downloadHref, downloadSrc, onOpenImage }: Props) {
   const [active, setActive] = useState<string | null>(null);
   const [uploadingFor, setUploadingFor] = useState<string | null>(null);
+  const [choosingFor, setChoosingFor] = useState<string | null>(null);   // the pin whose image is being picked
+  const [dropOn, setDropOn] = useState<string | null>(null);             // a file dragged over that pin's picker
   const boxRef = useRef<HTMLDivElement | null>(null);
   // a number being dragged: where it and its drawing started, and how far the
   // drawing can go before it would hit an edge (the shift clamps, never the points)
@@ -195,8 +198,29 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
                 )}
                 {!readOnly && (
                   <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
-                    {!p.driveId && onUploadImage && <button type="button" disabled={uploadingFor === p.id} onClick={e => { e.stopPropagation(); fileFor.current = p.id; fileIn.current?.click(); }} style={{ ...ghostBtn, padding: "6px 11px", fontSize: 9.5 }}>{uploadingFor === p.id ? "Attaching…" : "+ image"}</button>}
+                    {!p.driveId && (onUploadImage || library.length > 0) && <button type="button" disabled={uploadingFor === p.id} onClick={e => { e.stopPropagation(); setChoosingFor(choosingFor === p.id ? null : p.id); }} style={{ ...ghostBtn, padding: "6px 11px", fontSize: 9.5 }}>{uploadingFor === p.id ? "Attaching…" : "+ image"}</button>}
                     <button type="button" onClick={e => { e.stopPropagation(); set(pins.filter(x => x.id !== p.id)); }} style={{ marginLeft: "auto", background: "none", border: "none", color: H.red, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font, padding: "4px 2px" }}>Remove</button>
+                  </div>
+                )}
+                {!readOnly && choosingFor === p.id && !p.driveId && (
+                  <div onClick={e => e.stopPropagation()}
+                    onDragOver={e => { if (onUploadImage && e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); setDropOn(p.id); } }}
+                    onDragLeave={() => setDropOn(null)}
+                    onDrop={e => { if (!onUploadImage) return; e.preventDefault(); e.stopPropagation(); setDropOn(null); const f = Array.from(e.dataTransfer.files).find(x => x.type.startsWith("image/")) || null; if (f) { setChoosingFor(null); pickImage(p.id, f); } }}
+                    style={{ marginTop: 8, padding: 8, background: H.ink, border: `${dropOn === p.id ? 2 : 1}px ${dropOn === p.id ? "dashed" : "solid"} ${dropOn === p.id ? H.amber : H.line}`, borderRadius: 10 }}>
+                    <div style={{ ...tag(H.faint, 9), marginBottom: 6 }}>{library.length ? "Pick a working file" : "Add a picture"}{onUploadImage ? ", or drop one here" : ""}</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(64px, 1fr))", gap: 6 }}>
+                      {library.map(im => (
+                        <button key={im.driveId} type="button" title={im.name || undefined} onClick={() => { set(pins.map(x => x.id === p.id ? { ...x, driveId: im.driveId, name: im.name } : x)); setChoosingFor(null); }}
+                          style={{ aspectRatio: "1", borderRadius: 8, overflow: "hidden", background: "#fff", border: `1px solid ${H.line}`, padding: 0, cursor: "pointer" }}>
+                          <img src={imgSrc(im.driveId, 200)} alt={im.name || ""} referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} onError={(e: any) => { e.target.style.opacity = 0.2; }} />
+                        </button>
+                      ))}
+                      {onUploadImage && (
+                        <button type="button" onClick={() => { setChoosingFor(null); fileFor.current = p.id; fileIn.current?.click(); }}
+                          style={{ aspectRatio: "1", borderRadius: 8, border: `1.5px dashed ${H.line}`, background: "transparent", color: H.dim, fontSize: 10, fontWeight: 800, letterSpacing: "0.04em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font, padding: 4, lineHeight: 1.25 }}>+ Upload</button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
