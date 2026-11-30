@@ -133,7 +133,15 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const order = await orderRead;
     return order && ((order.type_meta?.line_sheet_item_ids || []) as string[]).includes(id) ? (order.job_number || "the order") : null;
   };
-  const lockOf = async (it: any) => artLocked(it, await onOrder(it.id));
+  // why `next` can't land on card `it`, or null: on the order, any picture
+  // new to the card (production holds its own art, nothing else); As is,
+  // any picture he hasn't seen
+  const lockOf = async (it: any, next: any[]): Promise<string | null> => {
+    const own = new Set(((it.images || []) as any[]).map(i => i.driveId));
+    const job = await onOrder(it.id);
+    if (job) return next.some(i => i?.driveId && !own.has(i.driveId)) ? artLocked(it, job) : null;
+    return it.client_verdict === "asis" && await unseen(next, it.images || []) ? artLocked(it) : null;
+  };
   const unseen = async (next: any[], have: any[]) => {
     const known = new Set(have.map((i: any) => i.driveId));
     const fresh = next.filter((i: any) => i?.driveId && !known.has(i.driveId));
@@ -146,8 +154,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const { data: donor } = await db.from("line_sheet_items").select("*").eq("id", b.mergeFrom).eq("sheet_id", params.id).maybeSingle();
     if (!donor) return NextResponse.json({ error: "Merge source not found" }, { status: 404 });
     const merged = [ ...((item as any).images || []), ...((donor as any).images || []) ];
+    // an ordered card can't be grouped away either: the order would keep a card the board dropped
+    const donorJob = await onOrder((donor as any).id);
+    if (donorJob) return NextResponse.json({ error: artLocked(donor as any, donorJob)! }, { status: 409 });
     for (const [it, other] of [[item, donor], [donor, item]] as any[][]) {
-      const locked = await unseen(other.images || [], it.images || []) ? await lockOf(it) : null;
+      const locked = await lockOf(it, other.images || []);
       if (locked) return NextResponse.json({ error: locked }, { status: 409 });
     }
     // Grouping is organizing (live): the client's verdict survives it. The
@@ -184,8 +195,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     imgs[at] = { id: newImageId(), driveId: String(r.driveId), name: r.name || null, ...(Number(r.size) > 0 ? { size: Number(r.size) } : {}), ...(shown ? { replaces: shown } : {}) };
     patch.images = imgs;
   }
-  if (patch.images && await unseen(patch.images, (item as any).images || [])) {
-    const locked = await lockOf(item);
+  if (patch.images) {
+    const locked = await lockOf(item, patch.images);
     if (locked) return NextResponse.json({ error: locked }, { status: 409 });
   }
   if (b.verdict !== undefined) {
