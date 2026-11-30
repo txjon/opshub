@@ -214,17 +214,15 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <button onClick={() => setShowBrief(v => !v)} style={{ background: "none", border: "none", color: H.text, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font, padding: 0 }}>{showBrief ? "▾" : "▸"} The brief · {spec.canvases.length} canvas{spec.canvases.length === 1 ? "" : "es"} · {spec.canvases.reduce((n, c) => n + (c.pins?.length || 0), 0)} pins · {spec.extras.length} more files{(spec.conversation || []).length ? ` · ${(spec.conversation || []).length} lines of the conversation` : ""}</button>
           {!closed && !editing && <button onClick={startEdit} style={{ marginLeft: "auto", background: "none", border: "none", color: H.blue, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font, padding: 0 }}>Edit brief</button>}
-          {editing && <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-            <button disabled={busy} onClick={() => { setEditing(false); setDraft(null); }} style={{ ...ghostBtn, border: "none", color: H.faint, padding: "6px 8px" }}>Cancel</button>
-            <button disabled={busy} onClick={saveEdit} style={{ ...primaryBtn, padding: "7px 14px" }}>{busy ? "Saving…" : "Save — designer sees it live"}</button>
-          </span>}
+          {editing && <span style={{ marginLeft: "auto", ...tag(H.amber, 10) }}>Editing · save at the bottom</span>}
         </div>
         {showBrief && (
           <div style={{ marginTop: 10, display: "grid", gap: 12 }}>
             {editing && draft ? (
               <>
-                <input value={draft.headline} onChange={e => setDraft({ ...draft, headline: e.target.value })} placeholder="The one line that rules — e.g. KEEP EXACT STYLE" style={{ ...inp, fontSize: 15, fontWeight: 800, textTransform: "uppercase" }} />
-                <textarea value={draft.instructions} onChange={e => setDraft({ ...draft, instructions: e.target.value })} rows={2} placeholder="Notes" style={{ ...inp, resize: "vertical" }} />
+                {/* the one line that rules is retired (Jon, Nov 29); an old order keeps its own until it's cleared */}
+                {!!wo.headline && <input value={draft.headline} onChange={e => setDraft({ ...draft, headline: e.target.value })} placeholder="The one line that rules" style={{ ...inp, fontSize: 15, fontWeight: 800, textTransform: "uppercase" }} />}
+                <div><label style={lbl}>Notes for the designer</label><textarea value={draft.instructions} onChange={e => setDraft({ ...draft, instructions: e.target.value })} rows={3} placeholder="What we need, the vibe, colors, format" style={{ ...inp, resize: "vertical", fontSize: 14 }} /></div>
                 <div style={{ maxWidth: 220 }}><label style={lbl}>Due by</label><input type="date" value={draft.dueBy} onChange={e => setDraft({ ...draft, dueBy: e.target.value })} style={inp} /></div>
                 <div>
                   <label style={lbl}>Add to the brief · tap a picture to pin on it, or a file (AI, PDF) to send it along</label>
@@ -316,6 +314,16 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
         </div>
       )}
 
+      {/* Editing the brief is its own mode (Jon, Nov 29: Save up top and Send at
+          the bottom read as two buttons for one job): the conversation steps
+          aside and the one way out is the bar at the bottom. */}
+      {editing ? (
+        <div style={{ position: "sticky", bottom: 0, zIndex: 5, marginTop: 16, padding: "12px 22px 14px", background: H.panel, borderTop: `1px solid ${H.line}`, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          {err ? <span style={{ fontSize: 12, color: H.red, flex: 1, minWidth: 160 }}>{err}</span> : <span style={{ fontSize: 12, color: H.faint, flex: 1, minWidth: 160 }}>The designer&rsquo;s page updates the moment you save.</span>}
+          <button disabled={busy} onClick={() => { setEditing(false); setDraft(null); setErr(""); }} style={{ ...ghostBtn, border: "none", color: H.faint }}>Cancel</button>
+          <button disabled={busy} onClick={saveEdit} style={{ ...primaryBtn, padding: "12px 22px" }}>{busy ? "Saving…" : "Save the brief"}</button>
+        </div>
+      ) : (<>
       <div style={{ padding: "14px 22px 4px", display: "flex", flexDirection: "column", gap: 10, maxHeight: "30vh", overflowY: "auto" }}>
         {words.length === 0 ? <div style={{ fontSize: 13, color: H.faint }}>No words yet.</div> : words.map((m: any) => {
           const mine = m.sender_role === "hpd"; const sys = /^[✓✕↩]/.test(String(m.body || ""));
@@ -352,6 +360,7 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
           </div>
         </>
       )}
+      </>)}
     </>
   );
 }

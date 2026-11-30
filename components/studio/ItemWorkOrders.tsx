@@ -53,7 +53,7 @@ export default function ItemWorkOrders({ open, job, onClose, openWoId }: Props) 
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div onClick={e => { if (e.target === e.currentTarget && !building) onClose(); }} style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,.85)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "34px 14px", overflowY: "auto", fontFamily: H.font, color: H.text }}>
-      <div style={{ background: H.panel, border: `1px solid ${H.line}`, borderRadius: 20, maxWidth: 760, width: "100%", overflow: "hidden" }}>
+      <div style={{ background: H.panel, border: `1px solid ${H.line}`, borderRadius: 20, maxWidth: 760, width: "100%", overflow: "clip" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "18px 22px 10px", borderBottom: `1px solid ${H.line2}` }}>
           <div style={{ minWidth: 0 }}>
             <div style={tag(H.faint, 9.5)}>{job?.job_number || "Job"} · designer · Room 2</div>

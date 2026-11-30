@@ -137,7 +137,7 @@ export default function StudioPage() {
         .st-card{background:${H.panel};border:1px solid ${H.line};border-radius:14px;overflow:hidden;cursor:pointer;text-align:left;color:${H.text};font-family:${H.font};padding:0;transition:transform .15s ease,border-color .15s ease;display:block;width:100%}
         .st-card:hover{transform:translateY(-3px);border-color:rgba(255,255,255,.3)}
         .st-back{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;display:flex;align-items:flex-start;justify-content:center;padding:34px 14px;overflow-y:auto}
-        .st-sheet{background:${H.panel};border:1px solid ${H.line};border-radius:20px;max-width:760px;width:100%;overflow:hidden}
+        .st-sheet{background:${H.panel};border:1px solid ${H.line};border-radius:20px;max-width:760px;width:100%;overflow:clip}
         @media(prefers-reduced-motion:reduce){.st-card,.st-card:hover{transition:none;transform:none}}
         @media(max-width:759px){.st-start,.st-clients{width:100%;margin-left:0!important;box-sizing:border-box}}
       ` }} />
