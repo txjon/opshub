@@ -7,6 +7,7 @@
 // where they went ("As is → Pass"); a flip that lands back where it started
 // says nothing, and a plain Pass is left out.
 import { publishedFace, publishedImageIds, type SheetImage } from "@/lib/line-sheets";
+import { signFile } from "@/lib/file-sign";
 
 type Db = any;
 export type EventRow = {
@@ -80,7 +81,7 @@ export async function buildSections(db: Db, events: EventRow[]): Promise<ClientS
   const itemIds = [...new Set(events.map(e => e.item_id).filter(Boolean))] as string[];
   const relIds = [...new Set(events.map(e => e.release_id).filter(Boolean))] as string[];
   const [{ data: sheets, error: e1 }, { data: items, error: e2 }, { data: rels, error: e3 }] = await Promise.all([
-    db.from("line_sheets").select("id, client_id, clients(name, portal_token)").in("id", sheetIds).range(0, 999),
+    db.from("line_sheets").select("id, client_id, clients(name)").in("id", sheetIds).range(0, 999),
     itemIds.length ? db.from("line_sheet_items").select("id, name, item_no, images, dropped, client_verdict").in("id", itemIds).range(0, 4999) : Promise.resolve({ data: [], error: null }),
     relIds.length ? db.from("releases").select("id, title").in("id", relIds).range(0, 999) : Promise.resolve({ data: [], error: null }),
   ]);
@@ -96,7 +97,6 @@ export async function buildSections(db: Db, events: EventRow[]): Promise<ClientS
   for (const s of (sheets || []) as any[]) {
     const mine = events.filter(e => e.sheet_id === s.id);
     const published = await publishedImageIds(db, s.id);
-    const token = s.clients?.portal_token || "";
     const byCard = new Map<string, EventRow[]>();
     for (const e of mine) { const k = e.item_id || e.id; byCard.set(k, [...(byCard.get(k) || []), e]); }
     const rows: Row[] = [];
@@ -105,7 +105,8 @@ export async function buildSections(db: Db, events: EventRow[]): Promise<ClientS
       const r = fold(evs.sort((a, b) => a.at.localeCompare(b.at)), card, releases);
       if (!r) continue;
       const face = card ? publishedFace(card.images, published) || card.images.find(i => (i as any).fromClient)?.driveId || null : null;
-      rows.push({ ...r, thumb: face && token ? `${APP}/api/files/thumbnail?id=${encodeURIComponent(face)}&thumb=1&size=240&t=${encodeURIComponent(token)}` : null });
+      // a link that opens this one picture, never the client's hub token (lib/file-sign)
+      rows.push({ ...r, thumb: face ? `${APP}/api/files/thumbnail?id=${encodeURIComponent(face)}&thumb=1&size=240&s=${signFile(face)}` : null });
     }
     if (!rows.length) continue;
     rows.sort((a, b) => a.rank - b.rank);

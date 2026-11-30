@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { proxyDriveFile } from "@/lib/drive-proxy";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { judgeFileRequest, ALL_PORTAL_COOKIES, isStaffOnlyFile } from "@/lib/file-access";
+import { fileSigned } from "@/lib/file-sign";
 
 // Streams a Google Drive file (or its thumbnail) through the service account.
 // Core proxy logic lives in lib/drive-proxy.ts (shared with the token-scoped
@@ -24,7 +25,9 @@ export async function GET(req: NextRequest) {
   // shadow. This route was missing the guard the download route has had.
   if (!userId && await isStaffOnlyFile(fileId)) return new NextResponse("Not found", { status: 404 });
 
-  const verdict = await judgeFileRequest({
+  // a signed link (lib/file-sign) opens this one picture, nothing else
+  const signed = fileSigned(fileId, req.nextUrl.searchParams.get("s"));
+  const verdict = signed ? { serve: true } : await judgeFileRequest({
     driveFileId: fileId,
     tokens: [req.nextUrl.searchParams.get("t"), ...ALL_PORTAL_COOKIES.map(c => req.cookies.get(c)?.value)],
     userId,
