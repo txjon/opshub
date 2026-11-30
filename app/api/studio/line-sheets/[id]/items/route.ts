@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS } from "@/lib/line-sheets";
+import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, asIsLocked } from "@/lib/line-sheets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,7 +27,8 @@ export const dynamic = "force-dynamic";
 //         as is, change, and pass." An item already on an order stays there.
 //         replaceImage = { at, driveId, name, size } swaps one mockup in place
 //         (Jon, Nov 25): the item keeps its number and name, and its verdict
-//         until the next publish asks again. Until then the client keeps
+//         until the next publish asks again. Not on an As is card: its art
+//         is locked (below). Until then the client keeps
 //         seeing the picture it replaced (image.replaces, read by
 //         lib/line-sheets clientSheetView).
 // DELETE → { id } hard-remove a never-published item
@@ -123,10 +124,24 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const { data: item } = await db.from("line_sheet_items").select("*").eq("id", b.id).eq("sheet_id", params.id).maybeSingle();
   if (!item) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+  // As is is locked (lib/line-sheets asIsLocked): no art he hasn't seen. The
+  // order takes As is cards as they are. Grouping in art he's already seen
+  // stays organizing.
+  const unseen = async (next: any[], have: any[]) => {
+    const known = new Set(have.map((i: any) => i.driveId));
+    const fresh = next.filter((i: any) => i?.driveId && !known.has(i.driveId));
+    if (!fresh.length) return false;
+    const published = await publishedImageIds(db, params.id);
+    return fresh.some((i: any) => !published.has(i.driveId));
+  };
+
   if (b.mergeFrom) {
     const { data: donor } = await db.from("line_sheet_items").select("*").eq("id", b.mergeFrom).eq("sheet_id", params.id).maybeSingle();
     if (!donor) return NextResponse.json({ error: "Merge source not found" }, { status: 404 });
     const merged = [ ...((item as any).images || []), ...((donor as any).images || []) ];
+    for (const [it, other] of [[item, donor], [donor, item]] as any[][]) {
+      if (it.client_verdict === "asis" && await unseen(other.images || [], it.images || [])) return NextResponse.json({ error: asIsLocked(it)! }, { status: 409 });
+    }
     // Grouping is organizing (live): the client's verdict survives it. The
     // kept item inherits the donor's verdict, and separately its note, when
     // it has none of its own.
@@ -160,6 +175,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const shown = published.has(old.driveId) ? { driveId: old.driveId, name: old.name || null, ...(old.fromClient ? { fromClient: true } : {}) } : old.replaces || null;
     imgs[at] = { id: newImageId(), driveId: String(r.driveId), name: r.name || null, ...(Number(r.size) > 0 ? { size: Number(r.size) } : {}), ...(shown ? { replaces: shown } : {}) };
     patch.images = imgs;
+  }
+  if (patch.images && (item as any).client_verdict === "asis" && await unseen(patch.images, (item as any).images || [])) {
+    return NextResponse.json({ error: asIsLocked(item as any)! }, { status: 409 });
   }
   if (b.verdict !== undefined) {
     const v = b.verdict ?? null;

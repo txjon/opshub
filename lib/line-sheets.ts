@@ -77,6 +77,15 @@ export function askedAgain(it: { client_verdict?: string | null; client_note?: s
 
 export const newImageId = () => Math.random().toString(36).slice(2, 9);
 
+// AS IS IS LOCKED (Jon, Nov 29 2026): the picture he approved is the one that
+// ships, so an As is card takes no new art (items route PATCH refuses it).
+// The reopen is HPD marking it Change, saying what's changing.
+export function asIsLocked(it: { client_verdict?: string | null; item_no?: number | null }): string | null {
+  if (it.client_verdict !== "asis") return null;
+  const who = it.item_no != null ? `#${String(it.item_no).padStart(2, "0")}` : "This card";
+  return `${who} is As is, so its art is locked. To change it, mark it Change and say what's changing. The new art comes back Updated for him to mark again.`;
+}
+
 // ── THE CLIENT VIEW (Jon, Oct 1 2026: "publishing should only be for new
 // uploads, not organizing") ────────────────────────────────────────────────
 // Organizing is LIVE: names, order, grouping, drops and verdicts show the moment

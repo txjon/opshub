@@ -8,7 +8,7 @@ import { T } from "@/lib/theme";   // T.accent = the confirm dialog's dark-text 
 import { useConfirm } from "@/components/useConfirm";
 // @ts-ignore — plain-JS lib, no declarations
 import { uploadToDrive } from "@/lib/drive-upload-client";
-import { layoutNumbering, noteIsStale, askedAgain, badgeFor } from "@/lib/line-sheets";
+import { layoutNumbering, noteIsStale, askedAgain, badgeFor, asIsLocked } from "@/lib/line-sheets";
 import { LineSheetView, LS, type ViewItem, type SaveBody, type ViewRelease } from "@/components/LineSheetView";
 import { VerdictRow } from "@/components/LineSheetVerdicts";
 import { StudioImportPicker } from "@/components/StudioImportPicker";
@@ -275,6 +275,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
   }
   function startReplace(it: any, at: number) {
     setPickSide(null);
+    const locked = asIsLocked(it); if (locked) { setErr(locked); return; }
     replaceTarget.current = { id: it.id, at };
     replaceIn.current?.click();
   }
@@ -430,7 +431,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
       {/* ▤ its folder: working files, variants, swaps */}
       <button {...stop} onClick={e => { e.stopPropagation(); setFolderFor(it.id); }} title="Open its folder" aria-label="Open its folder" className="lsx-tool" style={{ ...tool, right: 72, fontSize: 12 }}>▤</button>
       {/* ↻ Replace: swap the mockup in place (a front/back pair asks which) */}
-      {!sheet.archived_at && <button {...stop} onClick={e => { e.stopPropagation(); if (imgs.length === 1) startReplace(it, 0); else setPickSide(pickSide === it.id ? null : it.id); }}
+      {!sheet.archived_at && <button {...stop} onClick={e => { e.stopPropagation(); const locked = asIsLocked(it); if (locked) { setErr(locked); return; } if (imgs.length === 1) startReplace(it, 0); else setPickSide(pickSide === it.id ? null : it.id); }}
         disabled={replacing.includes(it.id)} title={imgs.length === 1 ? "Replace this mockup" : "Replace one of these mockups"} aria-label="Replace mockup"
         className={replacing.includes(it.id) ? undefined : "lsx-tool"} style={{ ...tool, right: 40 }}>{replacing.includes(it.id) ? "…" : "↻"}</button>}
       {/* this item's file(s), named by the item (one = the file, more = a ZIP) */}
