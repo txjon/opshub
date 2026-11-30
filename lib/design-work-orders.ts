@@ -114,4 +114,8 @@ export function driveIdsInBrief(spec: BriefSpec | null | undefined): Set<string>
   return ids;
 }
 
+// Can it be drawn on and shown as a picture? A flat image, or anything with a
+// rendered preview (a PSD). An AI or PDF goes along as a file to download.
+export const isPicture = (name: string | null | undefined, previewId?: string | null) => !!previewId || /\.(png|jpe?g|gif|webp)$/i.test(name || "");
+
 export function newPinId(): string { return Math.random().toString(36).slice(2, 9); }

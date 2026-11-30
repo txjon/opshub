@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { H, ghostBtn, inp, tag } from "@/lib/studio-theme";
-import { newPinId, drawingD, INK, type BriefCanvas, type BriefPin } from "@/lib/design-work-orders";
+import { newPinId, drawingD, INK, isPicture, type BriefCanvas, type BriefPin } from "@/lib/design-work-orders";
+import FileThumb from "@/components/studio/FileThumb";
 
 // THE PINNED BRIEF — one reference image as the canvas, numbered pins on it,
 // each pin = a short directive + an optional swap-in image ("replace the
@@ -179,20 +180,20 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
               <span style={{ flexShrink: 0, width: 24, height: 24, borderRadius: 999, background: on ? H.amber : H.ink, color: on ? H.ink : "#fff", border: "2px solid #fff", fontSize: 11, fontWeight: 900, fontFamily: H.mono, display: "grid", placeItems: "center" }}>{i + 1}</span>
               <div style={{ minWidth: 0, flex: 1 }}>
                 {readOnly ? (
-                  <div style={{ fontSize: 14, fontWeight: 700, color: H.text, lineHeight: 1.4, whiteSpace: "pre-wrap" }}>{p.text || (p.driveId ? "Use this image here." : p.path ? "See the drawing." : "")}</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: H.text, lineHeight: 1.4, whiteSpace: "pre-wrap" }}>{p.text || (p.driveId ? "Use this here." : p.path ? "See the drawing." : "")}</div>
                 ) : (
                   <textarea id={`pin-txt-${p.id}`} value={p.text} onChange={e => set(pins.map(x => x.id === p.id ? { ...x, text: e.target.value } : x))} rows={2} placeholder={p.path ? `What about this? e.g. "Half this size, move it up 2 inches"` : `What happens here? e.g. "Replace hammer with this pistol"`} style={{ ...inp, fontSize: 13, padding: "7px 9px", resize: "vertical", background: H.ink }} onClick={e => e.stopPropagation()} />
                 )}
                 {p.driveId && (
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
-                    <a href={readOnly && downloadSrc ? downloadSrc(p.driveId) : undefined} onClick={e => { e.stopPropagation(); if (readOnly && onOpenImage) { e.preventDefault(); onOpenImage(p.driveId!, p.name, `Image for pin ${i + 1}`); return; } if (!readOnly || !downloadSrc) e.preventDefault(); }} style={{ display: "block", width: 84, height: 84, borderRadius: 8, overflow: "hidden", background: "#fff", flexShrink: 0, cursor: readOnly ? "zoom-in" : "default" }}>
-                      <img src={imgSrc(p.driveId, 300)} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(e: any) => { e.target.style.opacity = 0.2; }} />
+                    <a href={readOnly && downloadSrc ? downloadSrc(p.driveId) : undefined} onClick={e => { e.stopPropagation(); if (readOnly && onOpenImage && isPicture(p.name)) { e.preventDefault(); onOpenImage(p.driveId!, p.name, `Image for pin ${i + 1}`); return; } if (!readOnly || !downloadSrc) e.preventDefault(); }} style={{ display: "block", width: 84, height: 84, borderRadius: 8, overflow: "hidden", background: "#fff", flexShrink: 0, cursor: readOnly ? "zoom-in" : "default" }}>
+                      <FileThumb src={imgSrc(p.driveId, 300)} name={p.name} />
                     </a>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ ...tag(H.blue, 9) }}>{readOnly ? `Image for pin ${i + 1}` : "Pin image"}</div>
+                      <div style={{ ...tag(H.blue, 9) }}>{readOnly ? `For pin ${i + 1}` : "Pin file"}</div>
                       {readOnly && downloadSrc && <a href={downloadSrc(p.driveId)} onClick={e => e.stopPropagation()} style={{ ...tag(H.green, 9), textDecoration: "none", display: "inline-block", marginTop: 3 }}>↓ Download</a>}
                       {p.name && <div style={{ fontSize: 10, fontFamily: H.mono, color: H.faint, marginTop: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>}
-                      {!readOnly && <button type="button" onClick={e => { e.stopPropagation(); set(pins.map(x => x.id === p.id ? { ...x, driveId: null, name: null } : x)); }} style={{ background: "none", border: "none", color: H.faint, fontSize: 10.5, cursor: "pointer", fontFamily: H.font, padding: 0, marginTop: 4 }}>remove image</button>}
+                      {!readOnly && <button type="button" onClick={e => { e.stopPropagation(); set(pins.map(x => x.id === p.id ? { ...x, driveId: null, name: null } : x)); }} style={{ background: "none", border: "none", color: H.faint, fontSize: 10.5, cursor: "pointer", fontFamily: H.font, padding: 0, marginTop: 4 }}>remove</button>}
                     </div>
                   </div>
                 )}
@@ -206,14 +207,14 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
                   <div onClick={e => e.stopPropagation()}
                     onDragOver={e => { if (onUploadImage && e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); setDropOn(p.id); } }}
                     onDragLeave={() => setDropOn(null)}
-                    onDrop={e => { if (!onUploadImage) return; e.preventDefault(); e.stopPropagation(); setDropOn(null); const f = Array.from(e.dataTransfer.files).find(x => x.type.startsWith("image/")) || null; if (f) { setChoosingFor(null); pickImage(p.id, f); } }}
+                    onDrop={e => { if (!onUploadImage) return; e.preventDefault(); e.stopPropagation(); setDropOn(null); const f = e.dataTransfer.files[0] || null; if (f) { setChoosingFor(null); pickImage(p.id, f); } }}
                     style={{ marginTop: 8, padding: 8, background: H.ink, border: `${dropOn === p.id ? 2 : 1}px ${dropOn === p.id ? "dashed" : "solid"} ${dropOn === p.id ? H.amber : H.line}`, borderRadius: 10 }}>
                     <div style={{ ...tag(H.faint, 9), marginBottom: 6 }}>{library.length ? "Pick a working file" : "Add a picture"}{onUploadImage ? ", or drop one here" : ""}</div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(64px, 1fr))", gap: 6 }}>
                       {library.map(im => (
                         <button key={im.driveId} type="button" title={im.name || undefined} onClick={() => { set(pins.map(x => x.id === p.id ? { ...x, driveId: im.driveId, name: im.name } : x)); setChoosingFor(null); }}
                           style={{ aspectRatio: "1", borderRadius: 8, overflow: "hidden", background: "#fff", border: `1px solid ${H.line}`, padding: 0, cursor: "pointer" }}>
-                          <img src={imgSrc(im.driveId, 200)} alt={im.name || ""} referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} onError={(e: any) => { e.target.style.opacity = 0.2; }} />
+                          <FileThumb src={imgSrc(im.driveId, 200)} name={im.name} />
                         </button>
                       ))}
                       {onUploadImage && (
@@ -227,7 +228,7 @@ export default function PinBrief({ canvas, imgSrc, readOnly, onChange, onUploadI
             </div>
           );
         })}
-        {!readOnly && <input ref={fileIn} type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0] || null; const id = fileFor.current; if (id) pickImage(id, f); if (fileIn.current) fileIn.current.value = ""; }} />}
+        {!readOnly && <input ref={fileIn} type="file" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0] || null; const id = fileFor.current; if (id) pickImage(id, f); if (fileIn.current) fileIn.current.value = ""; }} />}
       </div>
     </div>
   );

@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { H, primaryBtn, ghostBtn, inp, lbl, tag, fmtStamp, fmtDue, ago } from "@/lib/studio-theme";
-import { woState, woTypeLabel, woWho, newPinId, type BriefSpec, type DesignWorkOrder, type WoTarget } from "@/lib/design-work-orders";
+import { woState, woTypeLabel, woWho, newPinId, isPicture, type BriefSpec, type DesignWorkOrder, type WoTarget } from "@/lib/design-work-orders";
+import FileThumb from "@/components/studio/FileThumb";
 import { createClient } from "@/lib/supabase/client";
 import PinBrief from "@/components/studio/PinBrief";
 import Lightbox, { type LightboxItem } from "@/components/studio/Lightbox";
@@ -25,7 +26,8 @@ const thumb = (id: string, size = 900) => `/api/files/thumbnail?id=${id}&thumb=1
 
 export default function WorkOrderPanel({ woId, target, notes = [], images = [], inline, onClose, onChanged, onDirty }: Props) {
   const previewIdOf = (im: Img) => { const m = /[?&]id=([^&]+)/.exec(im.file_url || ""); const id = m ? decodeURIComponent(m[1]) : null; return id && id !== im.drive_file_id ? id : null; };
-  const addFromDesign = (im: Img) => setDraft(d => { if (!d || !im.drive_file_id) return d; if (d.brief.canvases.some(c => c.driveId === im.drive_file_id)) return d; return { ...d, brief: { ...d.brief, extras: d.brief.extras.filter(e => e.driveId !== im.drive_file_id), canvases: [...d.brief.canvases, { id: newPinId(), fileId: im.file_id, driveId: im.drive_file_id, previewId: previewIdOf(im), name: im.file_name, note: "", pins: [] }] } }; });
+  // a picture becomes a canvas to pin on; anything else (an AI, a PDF) goes along as a file
+  const addFromDesign = (im: Img) => setDraft(d => { if (!d || !im.drive_file_id) return d; if (d.brief.canvases.some(c => c.driveId === im.drive_file_id)) return d; if (!isPicture(im.file_name, previewIdOf(im))) return d.brief.extras.some(e => e.driveId === im.drive_file_id) ? d : { ...d, brief: { ...d.brief, extras: [...d.brief.extras, { fileId: im.file_id, driveId: im.drive_file_id, previewId: null, name: im.file_name }] } }; return { ...d, brief: { ...d.brief, extras: d.brief.extras.filter(e => e.driveId !== im.drive_file_id), canvases: [...d.brief.canvases, { id: newPinId(), fileId: im.file_id, driveId: im.drive_file_id, previewId: previewIdOf(im), name: im.file_name, note: "", pins: [] }] } }; });
   const uploadOpts = { itemId: target.kind === "item" ? target.id : null, clientName: target.clientName || "Studio", projectTitle: target.kind === "item" ? (target.jobTitle || "Project") : "Studio", itemName: target.title || "Design" };
   const [wo, setWo] = useState<DesignWorkOrder | null>(null);
   const [msgs, setMsgs] = useState<any[]>([]);
@@ -135,8 +137,8 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
   // a pin's picture from the computer is filed on the design too (a working
   // file), so it doesn't live only inside this order
   async function uploadPinImage(f: File) { const up = await uploadRef(f); if (target.kind === "brief") await registerReference(up, f); setPct(""); return { driveId: up.fileId as string, name: f.name }; }
-  // what "+ image" on a pin can pick: the design's files that show as a picture
-  const library = images.filter(im => im.drive_file_id && (previewIdOf(im) || /\.(png|jpe?g|gif|webp)$/i.test(im.file_name || ""))).map(im => ({ driveId: (previewIdOf(im) || im.drive_file_id)!, name: im.file_name }));
+  // what "+ image" on a pin can pick: the design's files (a PSD by its preview)
+  const library = images.filter(im => im.drive_file_id).map(im => ({ driveId: (previewIdOf(im) || im.drive_file_id)!, name: previewIdOf(im) ? (im.file_name || "preview").replace(/\.[a-z0-9]+$/i, "") + ".png" : im.file_name }));
   // × only (the backdrop never closes this), and × asks first when there's
   // an unsaved brief edit or an unsent reply.
   const dirty = editing || !!note.trim() || !!staged;
@@ -225,18 +227,18 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
                 <textarea value={draft.instructions} onChange={e => setDraft({ ...draft, instructions: e.target.value })} rows={2} placeholder="Notes" style={{ ...inp, resize: "vertical" }} />
                 <div style={{ maxWidth: 220 }}><label style={lbl}>Due by</label><input type="date" value={draft.dueBy} onChange={e => setDraft({ ...draft, dueBy: e.target.value })} style={inp} /></div>
                 <div>
-                  <label style={lbl}>Add to the brief · tap any of the design&rsquo;s images, or upload a new reference</label>
+                  <label style={lbl}>Add to the brief · tap a picture to pin on it, or a file (AI, PDF) to send it along</label>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                     {images.filter(im => im.drive_file_id && !draft.brief.canvases.some(c => c.driveId === im.drive_file_id) && !draft.brief.extras.some(e => e.driveId === im.drive_file_id)).map(im => (
                       <button key={im.id} type="button" onClick={() => addFromDesign(im)} title={`Add ${im.file_name || "this"} to the brief`} style={{ width: 56, height: 56, borderRadius: 8, overflow: "hidden", background: "#fff", border: `1px solid ${H.line}`, padding: 0, cursor: "pointer", position: "relative", opacity: 0.75 }}>
-                        <img src={thumb(im.drive_file_id!, 300)} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(ev: any) => { ev.target.style.opacity = 0.2; }} />
+                        <FileThumb src={thumb(previewIdOf(im) || im.drive_file_id!, 300)} name={im.file_name} />
                         <span style={{ position: "absolute", right: 3, bottom: 3, background: H.ink, color: H.blue, borderRadius: 6, fontSize: 9, fontWeight: 900, padding: "2px 5px" }}>+</span>
                       </button>
                     ))}
                     {draft.brief.extras.map(e => (
-                      <button key={e.driveId} type="button" onClick={() => promote(e.driveId)} title="Make this a canvas" style={{ width: 56, height: 56, borderRadius: 8, overflow: "hidden", background: "#fff", border: `1px solid ${H.line}`, padding: 0, cursor: "pointer", position: "relative" }}>
-                        <img src={thumb(e.previewId || e.driveId, 300)} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(ev: any) => { ev.target.style.opacity = 0.2; }} />
-                        <span style={{ position: "absolute", right: 3, bottom: 3, background: H.ink, color: H.amber, borderRadius: 6, fontSize: 9, fontWeight: 900, padding: "2px 5px" }}>📌</span>
+                      <button key={e.driveId} type="button" onClick={() => isPicture(e.name, e.previewId) ? promote(e.driveId) : setDraft(d => d ? { ...d, brief: { ...d.brief, extras: d.brief.extras.filter(x => x.driveId !== e.driveId) } } : d)} title={isPicture(e.name, e.previewId) ? "Make this a canvas" : "Going along as a file. Tap to take it out"} style={{ width: 56, height: 56, borderRadius: 8, overflow: "hidden", background: "#fff", border: `1px solid ${H.line}`, padding: 0, cursor: "pointer", position: "relative" }}>
+                        <FileThumb src={thumb(e.previewId || e.driveId, 300)} name={e.name} />
+                        <span style={{ position: "absolute", right: 3, bottom: 3, background: H.ink, color: H.amber, borderRadius: 6, fontSize: 9, fontWeight: 900, padding: "2px 5px" }}>{isPicture(e.name, e.previewId) ? "📌" : "✕"}</span>
                       </button>
                     ))}
                     <input ref={refIn} type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) addReference(f); if (refIn.current) refIn.current.value = ""; }} />
@@ -283,7 +285,7 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
             {spec.extras.length > 0 && (
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                 <span style={tag(H.faint, 8.5)}>Also handed over</span>
-                {spec.extras.map(e => <span key={e.driveId} style={{ width: 44, height: 44, borderRadius: 8, overflow: "hidden", background: "#fff" }}><img src={thumb(e.previewId || e.driveId, 300)} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(ev: any) => { ev.target.style.opacity = 0.2; }} /></span>)}
+                {spec.extras.map(e => <span key={e.driveId} style={{ width: 44, height: 44, borderRadius: 8, overflow: "hidden", background: "#fff" }}><FileThumb src={thumb(e.previewId || e.driveId, 300)} name={e.name} /></span>)}
               </div>
             )}
           </div>

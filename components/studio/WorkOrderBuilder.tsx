@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { H, primaryBtn, ghostBtn, inp, lbl, tag } from "@/lib/studio-theme";
-import { WO_TYPES, EMPTY_BRIEF, newPinId, isProductionType, STAGE_LABEL, PRODUCTION_STAGES, type BriefCanvas, type BriefExtra, type BriefSpec, type WoType, type WoTarget } from "@/lib/design-work-orders";
+import { WO_TYPES, EMPTY_BRIEF, newPinId, isPicture, isProductionType, STAGE_LABEL, PRODUCTION_STAGES, type BriefCanvas, type BriefExtra, type BriefSpec, type WoType, type WoTarget } from "@/lib/design-work-orders";
 import { createClient } from "@/lib/supabase/client";
 import PinBrief from "@/components/studio/PinBrief";
+import FileThumb from "@/components/studio/FileThumb";
 import { useConfirm } from "@/components/useConfirm";
 // @ts-ignore — plain-JS lib, no declarations
 import { uploadToDrive } from "@/lib/drive-upload-client";
@@ -64,8 +65,13 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
   // Nothing is pre-selected: what goes to the designer is exactly what you tap
   // (Jon, Aug 26: a hidden default set "could cause sending the wrong things"),
   // or exactly what the caller picked (a folder's chosen working files).
-  const [spec, setSpec] = useState<BriefSpec>(() => ({ ...EMPTY_BRIEF, extras: [],
-    canvases: (picked || []).map(id => imgs.find(i => i.drive_file_id === id)).filter(Boolean).map(im => ({ id: newPinId(), fileId: im!.file_id, driveId: im!.drive_file_id!, previewId: previewIdOf(im!), name: im!.file_name, note: "", pins: [] })) }));
+  // a picked picture is an image to pin on; a picked AI or PDF goes along as a file
+  const [spec, setSpec] = useState<BriefSpec>(() => {
+    const chosen = (picked || []).map(id => imgs.find(i => i.drive_file_id === id)).filter(Boolean) as Img[];
+    return { ...EMPTY_BRIEF,
+      canvases: chosen.filter(im => isPicture(im.file_name, previewIdOf(im))).map(im => ({ id: newPinId(), fileId: im.file_id, driveId: im.drive_file_id!, previewId: previewIdOf(im), name: im.file_name, note: "", pins: [] })),
+      extras: chosen.filter(im => !isPicture(im.file_name, previewIdOf(im))).map(im => ({ fileId: im.file_id, driveId: im.drive_file_id!, previewId: null, name: im.file_name })) };
+  });
   // The one line that rules is gone (Jon, Nov 29: notes at the top say it);
   // old orders still show theirs.
   const [instructions, setInstructions] = useState("");
@@ -122,8 +128,8 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
     if (target.kind === "brief") await registerReference(up, f);
     return { driveId: up.fileId as string, name: f.name };
   }
-  // what "+ image" on a pin can pick: the target's files that show as a picture
-  const library = useMemo(() => imgs.filter(im => previewIdOf(im) || /\.(png|jpe?g|gif|webp)$/i.test(im.file_name || "")).map(im => ({ driveId: (previewIdOf(im) || im.drive_file_id)!, name: im.file_name })), [imgs]);
+  // what "+ image" on a pin can pick: the target's files (a PSD by its preview)
+  const library = useMemo(() => imgs.map(im => ({ driveId: (previewIdOf(im) || im.drive_file_id)!, name: previewIdOf(im) ? (im.file_name || "preview").replace(/\.[a-z0-9]+$/i, "") + ".png" : im.file_name })), [imgs]);
   async function go() {
     setErr("");
     if (production) {
@@ -137,7 +143,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
       } finally { setBusy(false); }
       return;
     }
-    if (!spec.canvases.length) { setErr("Tap at least one image to send."); return; }
+    if (!spec.canvases.length && !spec.extras.length) { setErr("Tap at least one image to send."); return; }
     const emptyPins = spec.canvases.some(c => c.pins.some(p => !p.text.trim() && !p.driveId && !p.path));
     if (emptyPins) { setErr("A pin has nothing on it — give it words or an image, or remove it."); return; }
     setBusy(true);
@@ -213,7 +219,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
           <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4, alignItems: "center" }}>
               {imgs.map(im => { const on = isCanvas(im.drive_file_id!); return (
                 <button key={im.id} type="button" onClick={() => toggleCanvas(im)} title={on ? "Going to the designer — tap to take it out" : "Tap to send this one"} style={{ position: "relative", flexShrink: 0, width: 64, height: 64, borderRadius: 9, overflow: "hidden", background: "#fff", border: on ? "2px solid #fff" : `1px solid ${H.line}`, padding: 0, cursor: "pointer", opacity: on ? 1 : 0.55 }}>
-                  <img src={thumb(im.drive_file_id!, 300)} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(e: any) => { e.target.style.opacity = 0.2; }} />
+                  <FileThumb src={thumb(previewIdOf(im) || im.drive_file_id!, 300)} name={im.file_name} />
                   {on && <span style={{ position: "absolute", right: 3, top: 3, background: H.amber, color: H.ink, borderRadius: 999, fontSize: 9, fontWeight: 900, width: 16, height: 16, display: "grid", placeItems: "center" }}>📌</span>}
                 </button>
               ); })}
@@ -233,11 +239,26 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
               <span style={tag(H.amber, 9)}>Image {i + 1}</span>
               <span style={{ fontSize: 10.5, color: H.faint }}>{c.pins.length ? `${c.pins.length} pin${c.pins.length === 1 ? "" : "s"}` : "tap to pin, drag to draw, or send it as-is"}</span>
-              {!(picked && spec.canvases.length === 1) && <button type="button" onClick={() => setSpec(s => ({ ...s, canvases: s.canvases.filter(x => x.id !== c.id) }))} style={{ marginLeft: "auto", background: "none", border: "none", color: H.faint, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font }}>Take it out</button>}
+              {!(picked && spec.canvases.length === 1 && !spec.extras.length) && <button type="button" onClick={() => setSpec(s => ({ ...s, canvases: s.canvases.filter(x => x.id !== c.id) }))} style={{ marginLeft: "auto", background: "none", border: "none", color: H.faint, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", cursor: "pointer", fontFamily: H.font }}>Take it out</button>}
             </div>
             <PinBrief canvas={c} imgSrc={(id, size) => thumb(id, size || 900)} onChange={next => setSpec(s => ({ ...s, canvases: s.canvases.map(x => x.id === c.id ? next : x) }))} onUploadImage={uploadPinImage} library={library} />
           </div>
         ))}
+
+        {/* files that go along as downloads (an AI, a PDF): no picture to pin on */}
+        {spec.extras.length > 0 && (
+          <div style={{ margin: "14px 22px 0" }}>
+            <label style={lbl}>Files that go along · the designer downloads these</label>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {spec.extras.map(e => (
+                <span key={e.driveId} style={{ position: "relative", width: 72, height: 72, borderRadius: 9, overflow: "hidden", background: "#fff", border: `1px solid ${H.line}` }}>
+                  <FileThumb src={thumb(e.previewId || e.driveId, 300)} name={e.name} />
+                  {!(picked && !spec.canvases.length && spec.extras.length === 1) && <button type="button" onClick={() => setSpec(s => ({ ...s, extras: s.extras.filter(x => x.driveId !== e.driveId) }))} aria-label={`Take ${e.name || "it"} out`} style={{ position: "absolute", right: 3, top: 3, width: 18, height: 18, borderRadius: 999, border: "none", background: H.ink, color: "#fff", fontSize: 11, lineHeight: 1, cursor: "pointer", padding: 0 }}>×</button>}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {lines.length > 0 && (
           <div style={{ padding: "16px 22px 0" }}>
