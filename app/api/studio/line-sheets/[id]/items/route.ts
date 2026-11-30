@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, asIsLocked, sheetOrder } from "@/lib/line-sheets";
+import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, artLocked, sheetOrder } from "@/lib/line-sheets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -124,9 +124,16 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const { data: item } = await db.from("line_sheet_items").select("*").eq("id", b.id).eq("sheet_id", params.id).maybeSingle();
   if (!item) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  // As is is locked (lib/line-sheets asIsLocked): no art he hasn't seen. The
-  // order takes As is cards as they are. Grouping in art he's already seen
-  // stays organizing.
+  // Art locks (lib/line-sheets artLocked): an As is card, or any card on the
+  // sheet's order, takes no art he hasn't seen. Grouping in art he's already
+  // seen stays organizing.
+  let orderRead: Promise<any> | null = null;
+  const onOrder = async (id: string): Promise<string | null> => {
+    orderRead ||= sheetOrder(db, params.id);
+    const order = await orderRead;
+    return order && ((order.type_meta?.line_sheet_item_ids || []) as string[]).includes(id) ? (order.job_number || "the order") : null;
+  };
+  const lockOf = async (it: any) => artLocked(it, await onOrder(it.id));
   const unseen = async (next: any[], have: any[]) => {
     const known = new Set(have.map((i: any) => i.driveId));
     const fresh = next.filter((i: any) => i?.driveId && !known.has(i.driveId));
@@ -140,7 +147,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (!donor) return NextResponse.json({ error: "Merge source not found" }, { status: 404 });
     const merged = [ ...((item as any).images || []), ...((donor as any).images || []) ];
     for (const [it, other] of [[item, donor], [donor, item]] as any[][]) {
-      if (it.client_verdict === "asis" && await unseen(other.images || [], it.images || [])) return NextResponse.json({ error: asIsLocked(it)! }, { status: 409 });
+      const locked = await unseen(other.images || [], it.images || []) ? await lockOf(it) : null;
+      if (locked) return NextResponse.json({ error: locked }, { status: 409 });
     }
     // Grouping is organizing (live): the client's verdict survives it. The
     // kept item inherits the donor's verdict, and separately its note, when
@@ -176,8 +184,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     imgs[at] = { id: newImageId(), driveId: String(r.driveId), name: r.name || null, ...(Number(r.size) > 0 ? { size: Number(r.size) } : {}), ...(shown ? { replaces: shown } : {}) };
     patch.images = imgs;
   }
-  if (patch.images && (item as any).client_verdict === "asis" && await unseen(patch.images, (item as any).images || [])) {
-    return NextResponse.json({ error: asIsLocked(item as any)! }, { status: 409 });
+  if (patch.images && await unseen(patch.images, (item as any).images || [])) {
+    const locked = await lockOf(item);
+    if (locked) return NextResponse.json({ error: locked }, { status: 409 });
   }
   if (b.verdict !== undefined) {
     const v = b.verdict ?? null;
@@ -190,11 +199,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     // production now, and a new version would never reach the order (it
     // only takes cards it doesn't have yet)
     if ((item as any).client_verdict === "asis" && v !== "asis") {
-      const order = await sheetOrder(db, params.id);
-      if (order && ((order.type_meta?.line_sheet_item_ids || []) as string[]).includes(b.id)) {
-        const no = (item as any).item_no != null ? `#${String((item as any).item_no).padStart(2, "0")}` : "This card";
-        return NextResponse.json({ error: `${no} is on ${order.job_number || "the order"}. Change its art on the order.` }, { status: 409 });
-      }
+      const job = await onOrder(b.id);
+      if (job) return NextResponse.json({ error: artLocked(item as any, job)! }, { status: 409 });
     }
     Object.assign(patch, verdictPatch(v, "hpd", version));
     if (note) { patch.client_note = note; patch.client_note_version = version; }

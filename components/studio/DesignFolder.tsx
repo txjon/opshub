@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { uploadToDrive } from "@/lib/drive-upload-client";
 import { LS as C } from "@/components/LineSheetView";
 import { useConfirm } from "@/components/useConfirm";
-import { noteIsStale, asIsLocked } from "@/lib/line-sheets";
+import { noteIsStale, artLocked } from "@/lib/line-sheets";
 import WorkOrderBuilder from "@/components/studio/WorkOrderBuilder";
 import WorkOrderPanel from "@/components/studio/WorkOrderPanel";
 import { H, fmtDue, ago } from "@/lib/studio-theme";
@@ -175,7 +175,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     const f = files.find(x => x.id === fileId);
     if (!f?.picture) throw new Error("That file has no picture to show. Drag a PNG or JPG.");
     if (!(card.images || []).length) throw new Error("That card has no picture to swap");
-    const locked = asIsLocked(card); if (locked) throw new Error(locked);
+    const locked = artLocked(card); if (locked) throw new Error(locked);
     await patchItem({ id: card.id, replaceImage: { at: 0, driveId: f.picture, name: f.picture !== f.driveId ? flatName(f.name) : f.name } });
     setPicked([]);
   });
@@ -183,7 +183,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const dropOnCard = (card: any, list: File[]) => run("Uploading…", async () => {
     const up = await uploadFiles(list);
     const pic = up.find(u => u.picture);
-    const locked = asIsLocked(card);
+    const locked = artLocked(card);
     if (pic && locked) setErr(`Filed in working files. ${locked}`);
     else if (pic && (card.images || []).length) { if (pending.current === 1) setUpload(null); setBusy("Swapping…"); await patchItem({ id: card.id, replaceImage: { at: 0, driveId: pic.picture, name: pic.picture !== pic.driveId ? flatName(pic.name) : pic.name } }); }
     // nothing showable (a PSD whose preview couldn't be made, an AI file): say so

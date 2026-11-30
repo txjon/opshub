@@ -87,12 +87,17 @@ export async function sheetOrder(db: any, sheetId: string): Promise<any> {
   return ((data || []) as any[])[0] || null;
 }
 
-// AS IS IS LOCKED (Jon, Nov 29 2026): the picture he approved is the one that
-// ships, so an As is card takes no new art (items route PATCH refuses it).
-// The reopen is HPD marking it Change, saying what's changing.
-export function asIsLocked(it: { client_verdict?: string | null; item_no?: number | null }): string | null {
-  if (it.client_verdict !== "asis") return null;
+// ART LOCKS (Jon, Nov 29 2026). An As is card takes no new art: the picture
+// he approved is the one that ships; the reopen is HPD marking it Change,
+// saying what's changing. A card on the sheet's order takes no new art
+// whatever its answer: production has its art, and the order never takes a
+// card twice, so a change happens on the order. The items route PATCH
+// refuses both; screens ask first so nothing uploads to be refused.
+// onOrder = the order's job number when the card is on it.
+export function artLocked(it: { client_verdict?: string | null; item_no?: number | null }, onOrder?: string | null): string | null {
   const who = it.item_no != null ? `#${String(it.item_no).padStart(2, "0")}` : "This card";
+  if (onOrder) return `${who} is on ${onOrder}. Change its art on the order.`;
+  if (it.client_verdict !== "asis") return null;
   return `${who} is As is, so its art is locked. To change it, mark it Change and say what's changing. The new art comes back Updated for him to mark again.`;
 }
 
