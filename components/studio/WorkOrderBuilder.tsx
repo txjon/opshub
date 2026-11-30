@@ -98,7 +98,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
   async function addReference(f: File) {
     setAddingRef(true); setErr("");
     try {
-      const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "image/png", ...uploadOpts, onProgress: undefined });
+      const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", ...uploadOpts, onProgress: undefined });
       const fileId = await registerReference(up, f);
       setSpec(s => ({ ...s, canvases: [...s.canvases, { id: newPinId(), fileId, driveId: up.fileId, previewId: null, name: f.name, note: "", pins: [] }] }));
     } catch (e: any) { setErr(e?.message || "Couldn't add that reference."); }
@@ -116,15 +116,21 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
   }, []);
 
   const isCanvas = (driveId: string) => spec.canvases.some(c => c.driveId === driveId);
+  const goesAlong = (driveId: string) => spec.extras.some(e => e.driveId === driveId);
+  // a picture becomes an image to pin on; an AI or PDF goes along as a file
   function toggleCanvas(im: Img) {
     const id = im.drive_file_id!;
+    if (!isPicture(im.file_name, previewIdOf(im))) {
+      setSpec(s => ({ ...s, extras: goesAlong(id) ? s.extras.filter(e => e.driveId !== id) : [...s.extras, { fileId: im.file_id, driveId: id, previewId: null, name: im.file_name }] }));
+      return;
+    }
     if (isCanvas(id)) setSpec(s => ({ ...s, canvases: s.canvases.filter(c => c.driveId !== id) }));
     else setSpec(s => ({ ...s, canvases: [...s.canvases, { id: newPinId(), fileId: im.file_id, driveId: id, previewId: previewIdOf(im), name: im.file_name, note: "", pins: [] }] }));
   }
   // a pin's picture from the computer is filed on the design too (a working
   // file), so it doesn't live only inside the order
   async function uploadPinImage(f: File) {
-    const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "image/png", ...uploadOpts, onProgress: undefined });
+    const up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", ...uploadOpts, onProgress: undefined });
     if (target.kind === "brief") await registerReference(up, f);
     return { driveId: up.fileId as string, name: f.name };
   }
@@ -217,7 +223,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
         {!picked && <div style={{ padding: "16px 22px 0" }}>
           <label style={lbl}>What goes to the designer · {spec.canvases.length ? `${spec.canvases.length} image${spec.canvases.length === 1 ? "" : "s"}` : "tap to add"} · pins are optional</label>
           <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4, alignItems: "center" }}>
-              {imgs.map(im => { const on = isCanvas(im.drive_file_id!); return (
+              {imgs.map(im => { const on = isCanvas(im.drive_file_id!) || goesAlong(im.drive_file_id!); return (
                 <button key={im.id} type="button" onClick={() => toggleCanvas(im)} title={on ? "Going to the designer — tap to take it out" : "Tap to send this one"} style={{ position: "relative", flexShrink: 0, width: 64, height: 64, borderRadius: 9, overflow: "hidden", background: "#fff", border: on ? "2px solid #fff" : `1px solid ${H.line}`, padding: 0, cursor: "pointer", opacity: on ? 1 : 0.55 }}>
                   <FileThumb src={thumb(previewIdOf(im) || im.drive_file_id!, 300)} name={im.file_name} />
                   {on && <span style={{ position: "absolute", right: 3, top: 3, background: H.amber, color: H.ink, borderRadius: 999, fontSize: 9, fontWeight: 900, width: 16, height: 16, display: "grid", placeItems: "center" }}>📌</span>}
