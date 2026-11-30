@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, artLocked, sheetOrder } from "@/lib/line-sheets";
+import { cardsIn, folderHolds, foldFolder, dropEmptyFolder } from "@/lib/planner-folders";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -173,7 +174,16 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const keepNote = (item as any).client_note ? {} : (donor as any).client_note ? {
       client_note: (donor as any).client_note, client_note_version: (donor as any).client_note_version,
     } : {};
-    await db.from("line_sheet_items").update({ images: merged, name: pairName((item as any).name, (donor as any).name), ...keepVerdict, ...keepNote } as never).eq("id", b.id);
+    // the donor's folder comes along: the kept card takes it when it has none,
+    // or it folds into the kept card's when the donor was its last card
+    // (lib/planner-folders: a folder is never stranded)
+    const from = (donor as any).brief_id as string | null, into = (item as any).brief_id as string | null;
+    const takeFolder = from && !into ? { brief_id: from } : {};
+    if (from && into && from !== into && (await cardsIn(db, from)) <= 1) {
+      try { await foldFolder(db, from, into); }
+      catch (e: any) { return NextResponse.json({ error: `Couldn't bring its folder along: ${e?.message || e}` }, { status: 500 }); }
+    }
+    await db.from("line_sheet_items").update({ images: merged, name: pairName((item as any).name, (donor as any).name), ...keepVerdict, ...keepNote, ...takeFolder } as never).eq("id", b.id);
     if ((donor as any).added_in == null) await db.from("line_sheet_items").delete().eq("id", b.mergeFrom);
     else await db.from("line_sheet_items").update({ dropped: true } as never).eq("id", b.mergeFrom);
   }
@@ -238,9 +248,22 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   if (!(await authed(params.id))) return NextResponse.json({ error: "Sign in" }, { status: 401 });
   const b = await req.json().catch(() => ({} as any));
   const db = admin();
-  const { data: item } = await db.from("line_sheet_items").select("id, added_in").eq("id", b.id).eq("sheet_id", params.id).maybeSingle();
+  const { data: item } = await db.from("line_sheet_items").select("id, added_in, brief_id").eq("id", b.id).eq("sheet_id", params.id).maybeSingle();
   if (!item) return NextResponse.json({ error: "Not found" }, { status: 404 });
   if ((item as any).added_in != null) return NextResponse.json({ error: "Published items drop, they don't delete" }, { status: 409 });
-  await db.from("line_sheet_items").delete().eq("id", b.id);
+  // its folder's last card, and the folder still holds files or an order: the
+  // card drops instead (restorable), so they stay reachable (lib/planner-folders)
+  const folder = (item as any).brief_id as string | null;
+  if (folder && (await cardsIn(db, folder)) <= 1) {
+    const h = await folderHolds(db, folder);
+    if (h.files + h.orders + h.other) {
+      const { error } = await db.from("line_sheet_items").update({ dropped: true } as never).eq("id", b.id);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ ok: true, dropped: true });
+    }
+  }
+  const { error } = await db.from("line_sheet_items").delete().eq("id", b.id);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (folder) await dropEmptyFolder(db, folder).catch(() => {});
   return NextResponse.json({ ok: true });
 }

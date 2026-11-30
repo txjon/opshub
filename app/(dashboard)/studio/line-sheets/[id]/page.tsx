@@ -251,7 +251,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     const sh = dataRef.current?.sheet;
     if (!sh) return;
     const n = (dataRef.current?.items || []).length;
-    if (!await confirm({ title: `Delete ${sh.clients?.name ? `${sh.clients.name}\u2019s` : "this"} planner for good?`, message: `This removes ${n} item${n === 1 ? "" : "s"}, every version, and the client's verdicts, and takes it out of their hub. The mockup files stay in Drive, but OpsHub loses track of them: download what you need first (⋯ → Download all). It can't be undone. To just put it away, use Archive.`, confirmLabel: "Delete", confirmColor: H.red })) return;
+    if (!await confirm({ title: `Delete ${sh.clients?.name ? `${sh.clients.name}\u2019s` : "this"} planner for good?`, message: `This removes ${n} item${n === 1 ? "" : "s"}, every version, and the client's verdicts, and takes it out of their hub. Its folders' working files go to Drive's trash, and the mockup files stay in Drive but OpsHub loses track of them: download what you need first (⋯ → Download all). It can't be undone. To just put it away, use Archive.`, confirmLabel: "Delete", confirmColor: H.red })) return;
     setBusy(true);
     try {
       const r = await fetch(`/api/studio/line-sheets/${params.id}`, { method: "DELETE" }).then(x => x.json()).catch(() => ({ error: "Delete failed" }));
@@ -341,7 +341,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     setBusy(true); try { for (const id of rest) await patchItem({ id: first, mergeFrom: id }); setSelected([]); await load(); } finally { setBusy(false); }
   }
   async function dropSelected() {
-    if (!await confirm({ title: `Remove ${selected.length} item${selected.length === 1 ? "" : "s"}?`, message: "Never-published items delete outright; published ones drop (kept in history).", confirmLabel: "Remove" })) return;
+    if (!await confirm({ title: `Remove ${selected.length} item${selected.length === 1 ? "" : "s"}?`, message: "Never-published items delete outright; published ones drop (kept in history). One that is the last card in a folder with files drops instead, so the files stay reachable.", confirmLabel: "Remove" })) return;
     setBusy(true);
     try {
       for (const id of selected) {

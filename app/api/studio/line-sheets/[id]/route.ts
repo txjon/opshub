@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { publishedImageIds, layoutNumbering, verdictPatch } from "@/lib/line-sheets";
+import { plannerFoldersGo } from "@/lib/planner-folders";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -149,7 +150,11 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
   if (!(await me())) return NextResponse.json({ error: "Sign in" }, { status: 401 });
   const db = admin();
   if (!(await ownSheet(db, params.id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  // its folders go with it (lib/planner-folders); one with a designer order refuses
+  const folders = await plannerFoldersGo(db, params.id);
+  if ("refuse" in folders) return NextResponse.json({ error: folders.refuse }, { status: 409 });
   const { error } = await db.from("line_sheets").delete().eq("id", params.id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  await folders.after().catch(e => console.error("[line-sheet delete] folder cleanup", e?.message || e));
   return NextResponse.json({ ok: true });
 }

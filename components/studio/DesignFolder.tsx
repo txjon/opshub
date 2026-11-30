@@ -191,7 +191,9 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   }, list.length);
   const takeOff = async (card: any) => {
     const published = card.added_in != null;
-    if (!await confirm({ title: `Take ${card.name || "this card"} off the board?`, message: published ? "It leaves the client's Planner now (kept in history). Its files stay in Working files." : "It was never published, so it just goes. Its files stay in Working files.", confirmLabel: "Take it off", confirmColor: C.red })) return;
+    // the folder's last card, holding files or an order: the server drops it instead (lib/planner-folders)
+    const lastHolding = !!card.brief_id && (folder?.cardIds || []).length <= 1 && (!!folder?.files?.length || orders.length > 0);
+    if (!await confirm({ title: `Take ${card.name || "this card"} off the board?`, message: published ? "It leaves the client's Planner now (kept in history). Its files stay in Working files." : lastHolding ? "It's this folder's only card, so it moves to Dropped under the board instead of going for good. Bring it back from there to reach its files." : "It was never published, so it just goes.", confirmLabel: "Take it off", confirmColor: C.red })) return;
     run("Taking it off…", async () => {
       if (published) await patchItem({ id: card.id, drop: true });
       else {

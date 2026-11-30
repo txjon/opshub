@@ -4,6 +4,7 @@ import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { removeBriefFile } from "@/lib/brief-files-server";
 import { isPsdFile, generatePsdPreview } from "@/lib/psd-preview-server";
+import { cardsIn } from "@/lib/planner-folders";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -117,6 +118,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       return NextResponse.json({ ok: true, design: designId });
     }
     if (b.leave) {
+      // a folder's last card has nothing to leave: its files would have no way in (lib/planner-folders)
+      if (!card.brief_id) return NextResponse.json({ ok: true });
+      if ((await cardsIn(db, card.brief_id)) <= 1) return NextResponse.json({ error: "It's the only card in this folder, so there's nothing to leave." }, { status: 409 });
       const { error } = await db.from("line_sheet_items").update({ brief_id: null } as never).eq("id", card.id);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       return NextResponse.json({ ok: true });
