@@ -126,7 +126,13 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
   // thread go; any file already filed on the design / item stays.
   async function deleteOrder() {
     if (!await confirm({ title: "Delete this order?", message: "The order and its thread are removed for good. Files it already delivered stay on the design. The link is already dead.", confirmLabel: "Delete order" })) return;
-    setBusy(true); try { await fetch(`/api/studio/work-orders/${woId}`, { method: "DELETE" }); onChanged?.(); onClose(); } finally { setBusy(false); }
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/studio/work-orders/${woId}`, { method: "DELETE" }).then(x => x.json()).catch(() => ({ error: "Couldn't delete it" }));
+      if (r?.error) { setErr(r.error); return; }
+      // it's gone, so nothing is unsaved: no "leave without saving?" on the way out
+      setEditing(false); setDraft(null); onDirty?.(false); onChanged?.(); onClose();
+    } finally { setBusy(false); }
   }
   function startEdit() { if (!wo) return; setDraft({ headline: wo.headline || "", instructions: wo.instructions || "", dueBy: wo.due_by || "", brief: JSON.parse(JSON.stringify(wo.brief || { canvases: [], extras: [] })) }); setEditing(true); setShowBrief(true); }
   async function saveEdit() {
@@ -136,9 +142,13 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
   }
   // a pin's picture from the computer is filed on the design too (a working
   // file), so it doesn't live only inside this order
-  async function uploadPinImage(f: File) { const up = await uploadRef(f); if (target.kind === "brief") await registerReference(up, f); setPct(""); return { driveId: up.fileId as string, name: f.name }; }
-  // what "+ image" on a pin can pick: the design's files (a PSD by its preview)
-  const library = images.filter(im => im.drive_file_id).map(im => ({ driveId: (previewIdOf(im) || im.drive_file_id)!, name: previewIdOf(im) ? (im.file_name || "preview").replace(/\.[a-z0-9]+$/i, "") + ".png" : im.file_name }));
+  async function uploadPinImage(f: File) { const up = await uploadRef(f); if (target.kind === "brief") await registerReference(up, f); setPct(""); const got = { driveId: up.fileId as string, name: f.name }; setFresh(x => [...x, got]); return got; }
+  // what "+ image" on a pin can pick: the design's files (a PSD by its
+  // preview), plus what was uploaded here since it opened (the design's list
+  // only catches up when the order is reopened)
+  const [fresh, setFresh] = useState<{ driveId: string; name: string }[]>([]);
+  const fromDesign = images.filter(im => im.drive_file_id).map(im => ({ driveId: (previewIdOf(im) || im.drive_file_id)!, name: previewIdOf(im) ? (im.file_name || "preview").replace(/\.[a-z0-9]+$/i, "") + ".png" : im.file_name }));
+  const library = [...fromDesign, ...fresh.filter(f => !images.some(im => im.drive_file_id === f.driveId))];
   // × only (the backdrop never closes this), and × asks first when there's
   // an unsaved brief edit or an unsent reply.
   const dirty = editing || !!note.trim() || !!staged;
@@ -163,6 +173,7 @@ export default function WorkOrderPanel({ woId, target, notes = [], images = [], 
     try {
       const up = await uploadRef(f);
       const fileId = await registerReference(up, f);
+      setFresh(x => [...x, { driveId: up.fileId, name: f.name }]);
       setDraft(d => d ? { ...d, brief: { ...d.brief, canvases: [...d.brief.canvases, { id: newPinId(), fileId, driveId: up.fileId, previewId: null, name: f.name, note: "", pins: [] }] } } : d);
     } catch (e: any) { setErr(e?.message || "Couldn't add that reference."); }
     finally { setAddingRef(false); setPct(""); }

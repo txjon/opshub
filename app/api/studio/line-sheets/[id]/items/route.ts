@@ -58,22 +58,27 @@ function pairName(a: string | null, b: string | null): string | null {
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   if (!(await authed(params.id))) return NextResponse.json({ error: "Sign in" }, { status: 401 });
   const b = await req.json().catch(() => ({} as any));
-  const imgs = Array.isArray(b.images) ? b.images.filter((i: any) => i?.driveId) : [];
-  if (!imgs.length) return NextResponse.json({ error: "No images" }, { status: 400 });
   const db = admin();
-  // splitFrom = unpair. Splitting is organizing (live, Oct 1 2026): the new
-  // singles inherit the source's published state, sit right after it and get
-  // their own numbers, so they stay on the client's sheet instead of
-  // vanishing until the next publish. Plain uploads stay drafts (added_in null).
+  // splitFrom = unpair, ONE call: the source keeps its first picture and the
+  // rest become cards here. Splitting is organizing (live, Oct 1 2026): the new
+  // singles inherit the source's published state and folder, sit right after
+  // it and get their own numbers, so they stay on the client's sheet instead
+  // of vanishing until the next publish. Plain uploads stay drafts (added_in null).
   let from: any = null;
   if (b.splitFrom) {
-    const { data } = await db.from("line_sheet_items").select("added_in, sort").eq("id", b.splitFrom).eq("sheet_id", params.id).maybeSingle();
+    const { data } = await db.from("line_sheet_items").select("id, added_in, sort, images, brief_id, item_no").eq("id", b.splitFrom).eq("sheet_id", params.id).maybeSingle();
+    if (!data) return NextResponse.json({ error: "Card not found" }, { status: 404 });
     from = data;
+    // an ordered card stays whole: the order makes it as it was ordered
+    const order = await sheetOrder(db, params.id);
+    if (order && ((order.type_meta?.line_sheet_item_ids || []) as string[]).includes(from.id)) return NextResponse.json({ error: artLocked(from, order.job_number || "the order") }, { status: 409 });
   }
+  const imgs = from ? ((from.images || []) as any[]).slice(1) : Array.isArray(b.images) ? b.images.filter((i: any) => i?.driveId) : [];
+  if (!imgs.length) return NextResponse.json({ error: from ? "Nothing to split" : "No images" }, { status: 400 });
   const { data: sheetRow } = await db.from("line_sheets").select("current_version, client_id").eq("id", params.id).maybeSingle();
   // a card's design must be this client's
-  let briefId: string | null = null;
-  if (b.briefId) {
+  let briefId: string | null = from?.brief_id || null;
+  if (!from && b.briefId) {
     const { data: brief } = await db.from("art_briefs").select("id, client_id").eq("id", String(b.briefId)).maybeSingle();
     if (!brief || (brief as any).client_id !== (sheetRow as any)?.client_id) return NextResponse.json({ error: "That folder isn't this client's" }, { status: 400 });
     briefId = (brief as any).id;
@@ -102,6 +107,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   }));
   const { data, error } = await db.from("line_sheet_items").insert(rows as never).select("*");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  // the new cards exist: only now does the source let go of their pictures
+  if (from) {
+    const { error: trimErr } = await db.from("line_sheet_items").update({ images: [from.images[0]] } as never).eq("id", from.id);
+    if (trimErr) {
+      await db.from("line_sheet_items").delete().in("id", ((data || []) as any[]).map(r => r.id));
+      return NextResponse.json({ error: trimErr.message }, { status: 500 });
+    }
+  }
   await db.from("line_sheets").update({ updated_at: new Date().toISOString() } as never).eq("id", params.id);
   return NextResponse.json({ items: data });
 }
@@ -208,6 +221,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (patch.images) {
     const locked = await lockOf(item, patch.images);
     if (locked) return NextResponse.json({ error: locked }, { status: 409 });
+    // nor does an ordered card lose a picture: the order still makes it
+    const job = await onOrder(b.id);
+    const keeps = new Set((patch.images as any[]).map(i => i.driveId));
+    if (job && ((item as any).images || []).some((i: any) => !keeps.has(i.driveId))) return NextResponse.json({ error: artLocked(item as any, job) }, { status: 409 });
   }
   if (b.verdict !== undefined) {
     const v = b.verdict ?? null;

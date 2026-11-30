@@ -353,11 +353,11 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     } finally { setBusy(false); }
   }
   async function unpairItem(it: any) {
-    // split a grouped item back into singles: keep first image, re-register the rest
-    const [first, ...rest] = it.images || [];
-    if (!rest.length) return;
-    await patchItem({ id: it.id, images: [first] });
-    await fetch(`/api/studio/line-sheets/${params.id}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ splitFrom: it.id, images: rest.map((r: any) => ({ driveId: r.driveId, name: r.name, size: r.size, replaces: r.replaces, fromClient: r.fromClient })) }) });
+    // split a grouped item back into singles, one call: it keeps its first
+    // picture, the rest become cards in its folder (an ordered card refuses)
+    if ((it.images || []).length < 2) return;
+    const r = await fetch(`/api/studio/line-sheets/${params.id}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ splitFrom: it.id }) }).then(x => x.json()).catch(() => ({ error: "Couldn't unpair it" }));
+    if (r.error) setErr(r.error);
     await load();
   }
 

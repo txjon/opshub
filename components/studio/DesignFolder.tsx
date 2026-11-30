@@ -435,7 +435,10 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
         )}
 
         {openWo && folder?.design?.id && (
-          <div onClick={e => { if (e.target === e.currentTarget) closeWo(); }} style={{ position: "fixed", inset: 0, zIndex: 320, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "34px 14px", overflowY: "auto" }}>
+          <div onClick={e => { if (e.target === e.currentTarget) closeWo(); }}
+            // a drop the order didn't take stops here: the folder behind it would file it into working files
+            onDragOver={e => { e.preventDefault(); e.stopPropagation(); }} onDrop={e => { e.preventDefault(); e.stopPropagation(); }}
+            style={{ position: "fixed", inset: 0, zIndex: 320, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "34px 14px", overflowY: "auto" }}>
             <div role="dialog" aria-label="Designer order" style={{ background: H.panel, border: `1px solid ${H.line}`, borderRadius: 20, width: "100%", maxWidth: 860, overflow: "clip", color: H.text, fontFamily: H.font }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 22px 8px", borderBottom: `1px solid ${H.line2}` }}>
                 <button onClick={closeWo} style={{ background: "none", border: "none", color: H.text, fontSize: 15, fontWeight: 900, textTransform: "uppercase", cursor: "pointer", fontFamily: H.font, padding: 0 }}>‹ {name}</button>
