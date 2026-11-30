@@ -153,7 +153,7 @@ export default function WorkOrderBuilder({ target, images, notes = [], picked, o
           <div>
             <div style={tag(H.faint, 9.5)}>Send to designer</div>
             <div style={{ fontSize: 22, fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.01em", marginTop: 2 }}>{target.title || "Design"}</div>
-            <div style={{ fontSize: 11.5, color: H.faint, marginTop: 4 }}>{target.jobNumber ? `${target.jobNumber} · ` : ""}the designer never sees the client&rsquo;s name</div>
+            <div style={{ fontSize: 11.5, color: H.faint, marginTop: 4 }}>{[target.clientName, target.jobNumber].filter(Boolean).join(" · ")}</div>
           </div>
           <button onClick={requestClose} aria-label="Close" style={{ background: "none", border: "none", color: H.dim, fontSize: 26, cursor: "pointer", lineHeight: 1 }}>×</button>
         </div>

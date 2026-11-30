@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { createResumableUploadSession } from "@/lib/drive-resumable";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, oldStudioClosed } from "@/lib/hub-client";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -23,6 +23,8 @@ async function verifyAccess(token: string, briefId: string) {
 }
 
 export async function POST(req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   try {
     const ctx = await verifyAccess(params.token, params.briefId);
     if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });

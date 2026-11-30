@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { notifyTeamServer, logJobActivityServer } from "@/lib/notify-server";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, oldStudioClosed } from "@/lib/hub-client";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +24,8 @@ async function verifyAccess(token: string, briefId: string) {
 // POST /api/portal/client/[token]/briefs/[briefId]/messages
 // Client posts a message to the brief thread. Visible to HPD + designer.
 export async function POST(req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   const ctx = await verifyAccess(params.token, params.briefId);
   if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });
 

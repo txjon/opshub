@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, oldStudioClosed } from "@/lib/hub-client";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -18,6 +18,8 @@ function admin() {
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   try {
     const db = admin();
     const { data: client } = await hubClientLookup(db, params.token, "id, name, portal_features");

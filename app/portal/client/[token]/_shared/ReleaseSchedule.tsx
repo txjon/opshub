@@ -48,7 +48,7 @@ export function ReleaseSchedule({ embedded, reloadKey, onChanged }: { embedded?:
   const { data, token } = useClientPortal();
   const feats: string[] = (data as any)?.features || [];
   const hasReleases = feats.includes("releases");
-  const hasStudio = feats.includes("studio");
+  const hasStudio = feats.includes("studio") && !(data as any)?.has_line_sheet;
   const [drops, setDrops] = useState<any[] | null>(null);
   // Every item they own, one fetch — split below into the pipeline lane
   // (active runs: slot rides along) and the catalog lane (produced history:

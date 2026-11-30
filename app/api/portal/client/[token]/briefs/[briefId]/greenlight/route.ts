@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { birthProductsFromBrief, assignProductsToJob } from "@/lib/products-server";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, oldStudioClosed } from "@/lib/hub-client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +22,8 @@ function admin() {
 }
 
 export async function POST(req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   try {
     const db = admin();
     const { data: client } = await hubClientLookup(db, params.token, "id, name, portal_features");

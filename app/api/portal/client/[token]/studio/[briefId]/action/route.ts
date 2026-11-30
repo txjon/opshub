@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbNoStore } from "@/lib/db-nostore";
 import { LEGACY_CLIENT_KINDS } from "@/lib/brief-visibility";
 import { getItemFolderId, uploadFile } from "@/lib/google-drive";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, oldStudioClosed } from "@/lib/hub-client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,6 +21,8 @@ export const maxDuration = 60;
 const admin = dbNoStore;
 
 export async function POST(req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   const db = admin();
   const { data: client } = await hubClientLookup(db, params.token, "id, name");
   if (!client) return NextResponse.json({ error: "Invalid link" }, { status: 404 });

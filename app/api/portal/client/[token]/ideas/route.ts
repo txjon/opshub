@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, oldStudioClosed } from "@/lib/hub-client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +17,8 @@ function admin() {
 }
 
 export async function POST(req: NextRequest, { params }: { params: { token: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   try {
     const db = admin();
     const body = await req.json().catch(() => ({}));

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { getDriveToken, getReceivingFolderId } from "@/lib/drive-token";
 import { notifyTeamServer, logJobActivityServer } from "@/lib/notify-server";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, oldStudioClosed } from "@/lib/hub-client";
 import { deleteDriveFileIfUnreferenced } from "@/lib/google-drive-refs";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +29,8 @@ async function verifyAccess(token: string, briefId: string) {
 // Always kind='reference', uploader_role='client'. No state changes — this is
 // informational input to HPD + designer, not a state-advancing event.
 export async function POST(req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   const ctx = await verifyAccess(params.token, params.briefId);
   if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
@@ -89,6 +91,8 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
 // PATCH — client updates their per-reference annotation (what they like/want
 // the designer to notice about this image).
 export async function PATCH(req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   const ctx = await verifyAccess(params.token, params.briefId);
   if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
@@ -115,6 +119,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
 // HPD files from the portal. Drive deletion is best-effort; DB row goes
 // either way (ON DELETE CASCADE on art_brief_file_comments cleans chatter).
 export async function DELETE(req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   const ctx = await verifyAccess(params.token, params.briefId);
   if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });
 

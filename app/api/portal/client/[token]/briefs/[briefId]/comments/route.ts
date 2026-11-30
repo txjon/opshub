@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { notifyTeamServer, logJobActivityServer } from "@/lib/notify-server";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, oldStudioClosed } from "@/lib/hub-client";
 
 function admin() {
   return createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
@@ -18,6 +18,8 @@ async function verifyAccess(token: string, briefId: string) {
 
 // POST — client posts a comment on a file. Body: { fileId, body }
 export async function POST(req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   const ctx = await verifyAccess(params.token, params.briefId);
   if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });
 

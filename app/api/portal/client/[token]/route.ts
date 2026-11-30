@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { computeFileOrdinals, formatActivityText, type ActivityRole, type ActivityType } from "@/lib/art-activity-text";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, hasPlanner } from "@/lib/hub-client";
 import { withPortalCookie } from "@/lib/file-access";
 
 export const dynamic = "force-dynamic";
@@ -312,17 +312,17 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
     unpaidCount += (shipReports || []).filter((r: any) => !r.paid_at).length;
 
     // his board (one running line sheet, Nov 26 2026): its own tab, and the
-    // Studio tab steps aside for it
-    const { count: boards } = await db.from("line_sheets").select("id", { count: "exact", head: true })
-      .eq("client_id", client.id).gt("current_version", 0).is("archived_at", null);
+    // old Studio closes for him
+    const planner = await hasPlanner(db, client.id, (client as any).portal_features || []);
 
     return withPortalCookie(NextResponse.json({
       client: { name: client.name },
       features: (client as any).portal_features || [],
       // the tab's API rides the 'releases' grant: no grant, no tab
-      has_line_sheet: (boards || 0) > 0 && (((client as any).portal_features || []) as string[]).includes("releases"),
+      has_line_sheet: planner,
       company: { name: tenant.name, slug: tenant.slug },
-      briefs: out,
+      // the old Studio is closed to a Planner client (lib/hub-client hasPlanner)
+      briefs: planner ? [] : out,
       orders_summary: {
         active_count: activeJobs.length,
         delivered_recent_count: deliveredRecent.length,

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { computeFileOrdinals } from "@/lib/art-activity-text";
-import { hubClientLookup } from "@/lib/hub-client";
+import { hubClientLookup, oldStudioClosed } from "@/lib/hub-client";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -28,6 +28,8 @@ async function verifyAccess(token: string, briefId: string) {
 // GET /api/portal/client/[token]/briefs/[briefId]
 // Full detail: brief + all files + all messages
 export async function GET(_req: NextRequest, { params }: { params: { token: string; briefId: string } }) {
+  const closed = await oldStudioClosed(params.token);
+  if (closed) return closed;
   const ctx = await verifyAccess(params.token, params.briefId);
   if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
