@@ -371,7 +371,25 @@ export async function applyClientInfo(db: Db, clientId: string, p: InfoPayload):
 }
 
 // ── staff review ──
-export async function reviewCertificate(db: Db, certId: string, action: "approve" | "reject", reviewerId: string, note?: string): Promise<{ qb: string }> {
+// Where a client's goods ship (Nov 30 2026). Approving ANY certificate makes
+// the QB customer exempt on every invoice, wherever it ships (QB holds one
+// switch per customer), so review checks the certificate against the states
+// they ship to. A multistate form lists its states on the paper only, so it
+// gets the list to check by eye.
+export async function shipStates(db: Db, clientId: string): Promise<string[]> {
+  const { data, error } = await db.from("client_locations").select("addr_state").eq("client_id", clientId).eq("active", true).range(0, 999);
+  if (error) throw new Error(error.message);
+  return Array.from(new Set(((data || []) as any[]).map(r => String(r.addr_state || "").trim().toUpperCase()).filter(Boolean))).sort();
+}
+// What a certificate leaves uncovered: a one-state certificate covers its own
+// state only. null = can't tell from OpsHub (a multistate form, or no
+// addresses on file): check the paper.
+export function certGap(certState: string, states: string[]): string[] | null {
+  if (certState === "MULTI" || !states.length) return null;
+  return states.filter(s => s !== certState);
+}
+
+export async function reviewCertificate(db: Db, certId: string, action: "approve" | "reject", reviewerId: string, note?: string, anyway = false): Promise<{ qb: string }> {
   const { data: cert } = await db.from("client_tax_certificates").select("id, client_id, state, permit_number, issued_on, status, submission_id, clients(qb_customer_id, name)").eq("id", certId).single();
   if (!cert) throw new Error("Certificate not found");
   if (cert.status !== "pending") throw new Error(`Already ${cert.status}`);
@@ -379,6 +397,8 @@ export async function reviewCertificate(db: Db, certId: string, action: "approve
   if (action === "approve") {
     const qbId = cert.clients?.qb_customer_id;
     if (!qbId) throw new Error("This client isn't linked to QuickBooks yet. Push an invoice or link the customer first.");
+    const gap = certGap(cert.state, await shipStates(db, cert.client_id));
+    if (gap?.length && !anyway) throw new Error(`This ${cert.state} certificate doesn't cover ${gap.join(", ")}, where they ship. Approving stops tax on every order, wherever it ships.`);
     // QB's ResaleNum holds 16 characters: send it compacted (no dashes or
     // spaces, e.g. SUT-0000-3640-0557 → SUT000036400557). OpsHub keeps the
     // permit exactly as written.

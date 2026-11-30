@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { reviewCertificate } from "@/lib/client-info";
+import { reviewCertificate, shipStates, certGap } from "@/lib/client-info";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +18,9 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const { data: subs } = await sb.from("client_info_submissions")
     .select("id, signer_name, signer_title, applied, tax_review, submitted_at").eq("client_id", params.id).order("submitted_at", { ascending: false }).limit(5);
-  return NextResponse.json({ certificates: data || [], submissions: subs || [] });
+  // where they ship: the page checks each certificate against it (lib/client-info certGap)
+  const states = await shipStates(sb, params.id).catch(() => [] as string[]);
+  return NextResponse.json({ certificates: ((data || []) as any[]).map(c => ({ ...c, gap: certGap(c.state, states) })), submissions: subs || [], shipStates: states });
 }
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
@@ -53,7 +55,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const db = createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
     const { data: own } = await db.from("client_tax_certificates").select("client_id").eq("id", certId).single();
     if (!own || (own as any).client_id !== params.id) return NextResponse.json({ error: "Certificate not found" }, { status: 404 });
-    const r = await reviewCertificate(db, certId, action, user.id, note);
+    const r = await reviewCertificate(db, certId, action, user.id, note, body.anyway === true);
     return NextResponse.json({ ok: true, ...r });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Review failed" }, { status: 500 });

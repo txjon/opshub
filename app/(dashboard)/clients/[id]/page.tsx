@@ -861,6 +861,9 @@ function InfoTaxBlock({ client, contacts, secHead }: any) {
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [reject, setReject] = useState<{ id: string; note: string } | null>(null);
+  // where they ship, and the certificate that's armed to approve anyway (one that doesn't cover it all)
+  const [shipTo, setShipTo] = useState<string[]>([]);
+  const [anyway, setAnyway] = useState<string | null>(null);
   // Staff path: turn a tax document already on file into a certificate to approve.
   const [docs, setDocs] = useState<any[]>([]);
   const [addCert, setAddCert] = useState<{ fileId: string; state: string; permit: string; issuedOn: string } | null>(null);
@@ -875,7 +878,7 @@ function InfoTaxBlock({ client, contacts, secHead }: any) {
       setAddCert(null); setMsg({ ok: true, t: "Added. Review it below, then Approve." }); load();
     } catch (e: any) { setMsg({ ok: false, t: e.message }); } finally { setBusy(null); }
   };
-  const load = () => fetch(`/api/clients/${client.id}/tax-certificates`).then(r => r.json()).then(d => { setCerts(d.certificates || []); setSubs(d.submissions || []); }).catch(() => {});
+  const load = () => fetch(`/api/clients/${client.id}/tax-certificates`).then(r => r.json()).then(d => { setCerts(d.certificates || []); setSubs(d.submissions || []); setShipTo(d.shipStates || []); }).catch(() => {});
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [client.id]);
   // Who gets the form: pick from this client's contacts (pre-checked = their
   // invoice people, the same routing invoices use). Removed contacts hidden.
@@ -906,11 +909,11 @@ function InfoTaxBlock({ client, contacts, secHead }: any) {
   const review = async (certId: string, action: "approve" | "reject", note?: string) => {
     setBusy(certId); setMsg(null);
     try {
-      const r = await fetch(`/api/clients/${client.id}/tax-certificates`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ certId, action, note }) });
+      const r = await fetch(`/api/clients/${client.id}/tax-certificates`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ certId, action, note, anyway: anyway === certId }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Review failed");
       setMsg({ ok: true, t: action === "approve" ? d.qb : "Certificate rejected. QuickBooks unchanged." });
-      setReject(null); load();
+      setReject(null); setAnyway(null); load();
     } catch (e: any) { setMsg({ ok: false, t: e.message }); } finally { setBusy(null); }
   };
   const pill = { borderRadius: 999, border: `1px solid ${H.line}`, background: "transparent", color: H.dim, fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase" as const, padding: "7px 12px", cursor: "pointer", fontFamily: H.font, textDecoration: "none" };
@@ -950,7 +953,7 @@ function InfoTaxBlock({ client, contacts, secHead }: any) {
             {docs.map((d: any) => <option key={d.id} value={d.id}>{d.file_name}</option>)}
           </select>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input value={addCert.state} onChange={e => setAddCert({ ...addCert, state: e.target.value.toUpperCase().slice(0, 5) })} placeholder="State (NV)" style={{ width: 90, padding: "8px 10px", borderRadius: 8, border: `1px solid ${H.line}`, background: H.surface, color: H.text, fontSize: 12.5, fontFamily: H.font }} />
+            <input value={addCert.state} onChange={e => setAddCert({ ...addCert, state: e.target.value.toUpperCase().slice(0, 5) })} placeholder="NV or MULTI" style={{ width: 90, padding: "8px 10px", borderRadius: 8, border: `1px solid ${H.line}`, background: H.surface, color: H.text, fontSize: 12.5, fontFamily: H.font }} />
             <input value={addCert.permit} onChange={e => setAddCert({ ...addCert, permit: e.target.value })} placeholder="Permit number" style={{ flex: "1 1 140px", padding: "8px 10px", borderRadius: 8, border: `1px solid ${H.line}`, background: H.surface, color: H.text, fontSize: 12.5, fontFamily: H.mono }} />
             <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: H.faint }}>
               Issue date (optional)
@@ -1006,6 +1009,14 @@ function InfoTaxBlock({ client, contacts, secHead }: any) {
                 {c.client_info_submissions?.signer_name ? `Signed by ${c.client_info_submissions.signer_name}${c.client_info_submissions.signer_title ? `, ${c.client_info_submissions.signer_title}` : ""}` : ""}
                 {c.review_note ? ` · ${c.review_note}` : ""}
               </div>
+              {c.status === "pending" && (
+                <div style={{ fontSize: 12, marginTop: 6, lineHeight: 1.45, color: c.gap?.length ? H.amber : H.dim }}>
+                  {c.gap?.length ? <><b>⚠ Doesn&apos;t cover {c.gap.join(", ")}.</b> They ship there, and approving stops tax on every order, wherever it ships.</>
+                    : c.gap ? <>Covers where they ship ({shipTo.join(", ")}).</>
+                    : shipTo.length ? <>Check the form covers where they ship: <b>{shipTo.join(", ")}</b>. Approving stops tax on every order.</>
+                    : <>No ship-to address on file. Check where they ship before approving.</>}
+                </div>
+              )}
               <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
                 {c.client_files?.drive_file_id && <a href={`/api/files/view/${encodeURIComponent(c.client_files.file_name || "certificate")}?id=${c.client_files.drive_file_id}`} target="_blank" rel="noreferrer" style={pill}>View certificate ↗</a>}
                 {c.status === "pending" && (reject?.id === c.id ? (
@@ -1016,7 +1027,8 @@ function InfoTaxBlock({ client, contacts, secHead }: any) {
                   </>
                 ) : (
                   <>
-                    <button onClick={() => review(c.id, "approve")} disabled={busy === c.id} style={{ ...pill, color: H.ink, background: "#fff", borderColor: "#fff" }}>{busy === c.id ? "Updating QuickBooks…" : "Approve · stop charging tax"}</button>
+                    <button onClick={() => (c.gap?.length && anyway !== c.id) ? setAnyway(c.id) : review(c.id, "approve")} disabled={busy === c.id} style={{ ...pill, color: H.ink, background: "#fff", borderColor: "#fff" }}>{busy === c.id ? "Updating QuickBooks…" : anyway === c.id ? "Yes, approve anyway" : "Approve · stop charging tax"}</button>
+                    {anyway === c.id && <button onClick={() => setAnyway(null)} style={{ ...pill, border: "none" }}>Cancel</button>}
                     <button onClick={() => setReject({ id: c.id, note: "" })} style={pill}>Reject</button>
                   </>
                 ))}
