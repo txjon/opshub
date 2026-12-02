@@ -18,7 +18,7 @@ import { isCostingLocked } from "@/lib/costing-lock";
 import { logJobActivity } from "@/components/JobActivityPanel";
 import { resolveRecipientEmails } from "@/lib/recipients";
 import { findRouteMismatchedBoxes, relabelBoxesInbound } from "@/lib/handoff";
-import { calcCostProduct, blankCostTotals, buildPrintersMap, lookupPrintPrice as sharedLookupPrintPrice, lookupTagPrice as sharedLookupTagPrice, effectiveShipRate } from "@/lib/pricing";
+import { calcCostProduct, blankCostTotals, buildPrintersMap, lookupPrintPrice as sharedLookupPrintPrice, lookupTagPrice as sharedLookupTagPrice, effectiveShipRate, needsBlankBuy } from "@/lib/pricing";
 import { DecorationPanel as DecorationPanelRaw } from "./DecorationPanel";
 import { ProofModal as ProofModalRaw } from "./ArtTab";
 import {
@@ -493,6 +493,9 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
   const [poShipDate, setPoShipDate] = useState("");
   const [poMethod, setPoMethod] = useState("");
   const [expandedVendor, setExpandedVendor] = useState<string | null>(null);
+  // vendors ordered online with a card at checkout (mig 227): no PO, one "Ordered" with the card total
+  const [online, setOnline] = useState<{ keys: string[]; logged: Record<string, { amount: number; ref: string | null }> }>({ keys: [], logged: {} });
+  const [cardIn, setCardIn] = useState<Record<string, { amt: string; ref: string; busy?: boolean; err?: string; editing?: boolean }>>({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [contactForm, setContactForm] = useState<{ name: string; email: string; phone: string; role: string } | null>(null);
@@ -1407,7 +1410,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
     if (effective) await reconcileBoxesForRoute([item.id], effective);
   };
   // Manual mark / unmark a vendor's PO sent (no email) — mirrors classic chips.
-  const markPoSent = async (vendor: string) => {
+  const markPoSent = async (vendor: string): Promise<boolean> => {
     const supabase = createClient();
     try {
       await applyPoSentToVendorItems(supabase, job.id, vendor);
@@ -1425,7 +1428,28 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
       setItems(prev => prev.map(x => (cpFor(x)?.printVendor || x.decorator || "Unassigned") === vendor && x.pipeline_stage !== "shipped" ? { ...x, pipeline_stage: "in_production" } : x));
       logJobActivity(job.id, `PO for ${vendor} manually marked sent`);
       recalcPhase();
-    } catch (e) { failed("MarkPoSent failed — not saved", e); }
+      return true;
+    } catch (e) { failed("MarkPoSent failed — not saved", e); return false; }
+  };
+  // ORDERED ONLINE: mark the vendor ordered (the Mark sent path, which also
+  // freezes the expected cost), then log the card total in billing
+  // (api/jobs/[id]/ordered-online) so that line closes on its own.
+  const loadOnline = () => fetch(`/api/jobs/${job.id}/ordered-online`).then(r => r.json()).then(d => { if (!d.error) setOnline({ keys: d.online || [], logged: d.logged || {} }); }).catch(() => {});
+  useEffect(() => { if (job?.id) loadOnline(); /* eslint-disable-next-line */ }, [job?.id]);
+  const ordersOnline = (vendor: string) => online.keys.includes(vendor.toUpperCase().trim());
+  const loggedOnline = (vendor: string) => online.logged[vendor.toUpperCase().trim()] || null;
+  const orderedOnline = async (vendor: string) => {
+    const c = cardIn[vendor] || { amt: "", ref: "" };
+    const amount = Math.round((parseFloat(c.amt) || 0) * 100) / 100;
+    const set = (p: any) => setCardIn(x => ({ ...x, [vendor]: { ...(x[vendor] || { amt: "", ref: "" }), ...p } }));
+    if (amount <= 0) { set({ err: "Enter the card total" }); return; }
+    set({ busy: true, err: "" });
+    if (!poSentVendors.includes(vendor) && !(await markPoSent(vendor))) { set({ busy: false, err: "Couldn't mark it ordered" }); return; }
+    const r = await fetch(`/api/jobs/${job.id}/ordered-online`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vendor, amount, ref: c.ref }) }).then(x => x.json()).catch(() => ({ error: "Couldn't log the card total" }));
+    if (r.error) { set({ busy: false, err: r.error }); return; }
+    logJobActivity(job.id, `${vendor} ordered online, card total $${amount.toFixed(2)}${c.ref?.trim() ? ` (order ${c.ref.trim()})` : ""}`);
+    setCardIn(x => ({ ...x, [vendor]: { amt: "", ref: "" } }));
+    loadOnline();
   };
   const unmarkPoSent = async (vendor: string) => {
     const supabase = createClient();
@@ -1530,7 +1554,9 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
   const artApproved = proofC.approved;
   const inProd = items.filter((it: any) => it.pipeline_stage === "in_production").length;
   const shipped = items.filter((it: any) => it.pipeline_stage === "shipped").length;
-  const blanksOrdered = items.filter((it: any) => it.blanks_order_number || it.blanks_order_cost != null).length;
+  // only items with a blank to buy (lib/pricing needsBlankBuy): a sticker isn't a card purchase
+  const blankItems = items.filter((it: any) => needsBlankBuy(it));
+  const blanksOrdered = blankItems.filter((it: any) => it.blanks_order_number || it.blanks_order_cost != null).length;
 
   // ── order gates (mirror BlanksTab): quote approved · payment (terms-specific)
   // · all proofs approved. All three must be met before ordering blanks / POs. ──
@@ -2028,7 +2054,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
           )}
           <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "13px 15px", borderRadius: 12, border: `1px solid ${T.border}`, background: T.surface }}>
             <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#6bb0e8", flexShrink: 0 }} />
-            <span style={{ flex: 1 }}><span style={{ display: "block", fontSize: 13.5, fontWeight: 800, color: T.text }}>{inProd + shipped} of {items.length} items moving</span><span style={{ fontSize: 12, color: T.muted }}>{inProd} in production · {blanksOrdered}/{items.length} blanks ordered</span></span>
+            <span style={{ flex: 1 }}><span style={{ display: "block", fontSize: 13.5, fontWeight: 800, color: T.text }}>{inProd + shipped} of {items.length} items moving</span><span style={{ fontSize: 12, color: T.muted }}>{inProd} in production · {blanksOrdered}/{blankItems.length} blanks ordered</span></span>
           </div>
         </div>
       </div>
@@ -2440,7 +2466,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
 
       {/* PRODUCTION */}
       {block("production", artDrift.length ? "warn" : phase === "production" ? "now" : beyond(phase, ["receiving", "fulfillment", "complete"]) ? "done" : "todo", "Purchasing & Production",
-        `${blanksOrdered}/${items.length} blanks · ${Object.keys(vendorGroups).filter(v => poSentVendors.includes(v)).length}/${Object.keys(vendorGroups).length} POs sent${artDrift.length ? " · ART CHANGED AFTER PO — re-send" : ""}`, (
+        `${blanksOrdered}/${blankItems.length} blanks · ${Object.keys(vendorGroups).filter(v => poSentVendors.includes(v)).length}/${Object.keys(vendorGroups).length} POs sent${artDrift.length ? " · ART CHANGED AFTER PO — re-send" : ""}`, (
         <div>
           {tip(<><b style={{ color: T.text }}>Buy blanks, then send POs.</b> The gate strip goes green when the quote is approved, payment is covered for the terms, and all proofs are approved — order nothing before that. Each blanks row is a read-out for the supplier order: PO reference, brand/style/color, and per-size counts to type into the supplier cart, then log the <b style={{ color: T.text }}>total paid</b> (select several rows to split one card charge across them). Below, each vendor card previews and sends the PO email — sending moves the items into production and starts vendor tracking. Item details holds the per-item PO notes and links.</>)}
           {/* GATES — cleared to order? */}
@@ -2470,16 +2496,16 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
               amber edge; logged rows recede so what's left to do is what you see. */}
           {(() => {
             const cols = isMobile ? "18px minmax(0,1fr)" : "18px minmax(0,1fr) 92px 118px 132px";
-            const allLogged = items.length > 0 && blanksOrdered === items.length;
+            const allLogged = blanksOrdered === blankItems.length;
             return (<>
               <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
                 <span style={{ ...wlbl, display: "flex", alignItems: "baseline", gap: 8 }}>
                   <span style={{ fontFamily: mono, color: allLogged ? T.green : T.amber }}>1</span>Blanks · credit-card purchases
-                  <span style={{ fontFamily: mono, color: allLogged ? T.green : T.amber }}>{blanksOrdered}/{items.length} logged{allLogged ? " ✓" : ""}</span>
+                  <span style={{ fontFamily: mono, color: allLogged ? T.green : T.amber }}>{blanksOrdered}/{blankItems.length} logged{allLogged ? " ✓" : ""}</span>
                 </span>
-                <button onClick={() => setSelectedIds(s => s.size === items.length ? new Set() : new Set(items.map((i: any) => i.id)))}
+                <button onClick={() => setSelectedIds(s => s.size === blankItems.length ? new Set() : new Set(blankItems.map((i: any) => i.id)))}
                   style={{ fontSize: 11, fontWeight: 700, color: T.muted, background: "none", border: `1px solid ${T.border}`, borderRadius: 999, padding: "4px 11px", cursor: "pointer", fontFamily: font }}>
-                  {selectedIds.size === items.length ? "Clear all" : "Select all"}
+                  {selectedIds.size === blankItems.length ? "Clear all" : "Select all"}
                 </button>
               </div>
               <div style={{ border: `1px solid ${T.border}`, borderRadius: 10, overflow: "hidden" }}>
@@ -2492,7 +2518,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                     <span style={{ ...wlbl, textAlign: "right" }}>State</span>
                   </div>
                 )}
-                {items.map((item: any, idx: number) => {
+                {blankItems.map((item: any, idx: number) => {
                   // Est = buffered per-size cost (what margin is built on). A logged
                   // purchase should land under it; "% of buffer used" shows how much
                   // of the cushion (supplier shipping, price moves, discrepancies)
@@ -2591,7 +2617,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
               items + units on the second line; amber edge until the PO is sent. */}
           {(() => { const vAll = Object.keys(vendorGroups).length; const vSent = Object.keys(vendorGroups).filter(v => poSentVendors.includes(v)).length; const done = vAll > 0 && vSent === vAll; return (
             <div style={{ ...wlbl, margin: "22px 0 10px", display: "flex", alignItems: "baseline", gap: 8 }}>
-              <span style={{ fontFamily: mono, color: done ? T.green : T.amber }}>2</span>Purchase orders · bill-later vendors
+              <span style={{ fontFamily: mono, color: done ? T.green : T.amber }}>2</span>Purchase orders · online orders
               <span style={{ fontFamily: mono, color: done ? T.green : T.amber }}>{vSent}/{vAll} sent{done ? " ✓" : ""}</span>
             </div>
           ); })()}
@@ -2599,14 +2625,39 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
             {Object.entries(vendorGroups).map(([vendor, vitems]) => {
               const sent = poSentVendors.includes(vendor);
               const vUnits = vitems.reduce((a: number, it: any) => a + qtyOf(it), 0);
-              const allBlanks = vitems.every((it: any) => it.blanks_order_cost != null && it.blanks_order_cost !== "");
+              const allBlanks = vitems.filter((it: any) => needsBlankBuy(it)).every((it: any) => it.blanks_order_cost != null && it.blanks_order_cost !== "");
+              // ordered online with a card (no PO): one card-total entry instead of Send PO / Mark sent
+              const onl = ordersOnline(vendor), lg = onl ? loggedOnline(vendor) : null;
+              const ci = cardIn[vendor] || { amt: "", ref: "" };
+              const setCi = (p: any) => setCardIn(x => ({ ...x, [vendor]: { ...(x[vendor] || { amt: "", ref: "" }), ...p } }));
+              const askTotal = onl && (!lg || ci.editing);
               return (
-                <div key={vendor} style={{ border: `1px solid ${T.border}`, borderRadius: 12, background: T.surface, padding: "12px 15px", boxShadow: sent ? "none" : `inset 3px 0 0 ${T.amber}`, opacity: sent ? 0.85 : 1 }}>
+                <div key={vendor} style={{ border: `1px solid ${T.border}`, borderRadius: 12, background: T.surface, padding: "12px 15px", boxShadow: (onl ? lg && sent : sent) ? "none" : `inset 3px 0 0 ${T.amber}`, opacity: (onl ? lg && sent : sent) ? 0.85 : 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 14, fontWeight: 800 }}>{vendor}</span>
-                    <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: sent ? T.green : T.amber }}>{sent ? "✓ Sent" : "Not sent"}</span>
+                    {onl
+                      ? <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: lg ? T.green : T.amber }}>{lg ? `✓ Ordered online · $${lg.amount.toFixed(2)}${lg.ref ? ` · #${lg.ref}` : ""}` : sent ? "Ordered · card total missing" : "Order online · no PO"}</span>
+                      : <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: sent ? T.green : T.amber }}>{sent ? "✓ Sent" : "Not sent"}</span>}
                     {!allBlanks && <span style={{ fontSize: 11, color: T.amber }}>⚠ blanks not all logged</span>}
                     <span style={{ flex: 1 }} />
+                    {onl ? (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      {askTotal ? (<>
+                        <span style={{ fontFamily: mono, fontSize: 12, color: T.muted }}>$</span>
+                        <input value={ci.amt} onChange={e => setCi({ amt: e.target.value.replace(/[^0-9.]/g, ""), err: "" })} placeholder="card total" inputMode="decimal" aria-label={`${vendor} card total`}
+                          onKeyDown={e => { if (e.key === "Enter") orderedOnline(vendor); }}
+                          style={{ width: 96, padding: "6px 9px", borderRadius: 8, border: `1px solid ${T.border}`, background: T.card, color: T.text, fontFamily: mono, fontSize: 12.5, outline: "none" }} />
+                        <input value={ci.ref} onChange={e => setCi({ ref: e.target.value })} placeholder="order # (optional)" aria-label={`${vendor} order number`}
+                          style={{ width: 130, padding: "6px 9px", borderRadius: 8, border: `1px solid ${T.border}`, background: T.card, color: T.text, fontFamily: mono, fontSize: 12, outline: "none" }} />
+                        <button onClick={() => orderedOnline(vendor)} disabled={!!ci.busy} style={{ ...actBtn, padding: "6px 14px", fontSize: 11.5 }}>{ci.busy ? "Saving…" : lg ? "Save total" : "Ordered"}</button>
+                        {lg && <button onClick={() => setCi({ editing: false, err: "" })} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 11.5 }}>Cancel</button>}
+                      </>) : (
+                        <button onClick={() => setCi({ editing: true, amt: String(lg?.amount ?? ""), ref: lg?.ref || "" })} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 11.5 }}>Change total</button>
+                      )}
+                      {sent && <button onClick={() => unmarkPoSent(vendor)} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 11.5 }}>Unmark</button>}
+                      <button onClick={() => setExpandedVendor(v => v === vendor ? null : vendor)} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 11.5 }}>{expandedVendor === vendor ? "Details ▴" : "Details ▾"}</button>
+                    </div>
+                    ) : (
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       <a href={`/api/pdf/po/${job.id}?vendor=${encodeURIComponent(vendor)}${sent ? "&revised=1" : ""}`} target="_blank" rel="noreferrer"
                         style={{ fontSize: 11.5, fontWeight: 800, color: T.text, textDecoration: "none", padding: "6px 12px", borderRadius: 999, border: `1px solid ${T.border}`, background: T.card }}>Preview</a>
@@ -2614,7 +2665,9 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                       {sent ? <button onClick={() => unmarkPoSent(vendor)} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 11.5 }}>Unmark</button> : <button onClick={() => markPoSent(vendor)} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 11.5 }}>Mark sent</button>}
                       <button onClick={() => setExpandedVendor(v => v === vendor ? null : vendor)} style={{ ...ghostBtn, padding: "6px 12px", fontSize: 11.5 }}>{expandedVendor === vendor ? "Details ▴" : "Details ▾"}</button>
                     </div>
+                    )}
                   </div>
+                  {onl && ci.err && <div style={{ fontSize: 12, color: T.red, marginTop: 6 }}>{ci.err}</div>}
                   <div style={{ fontSize: 12, color: T.muted, marginTop: 5, fontFamily: mono }}>{vitems.map((it: any) => `${letterOf(it.id)} · ${it.name}`).join("  ·  ")} · <b style={{ color: T.text }}>{vUnits.toLocaleString()} u</b>{(job.type_meta?.po_ship_methods || {})[vendor] ? ` · ${(job.type_meta.po_ship_methods)[vendor]}` : ""}</div>
                   {expandedVendor === vendor && (() => {
                     // Suggestions for EMPTY fields only (lib/po-suggest) — Drive folder,

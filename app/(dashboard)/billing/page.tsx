@@ -14,7 +14,7 @@ import ReconciliationClient from "../reconciliation/ReconciliationClient";
 // the V2 twin pair.
 // ?view=hours&week=YYYY-MM-DD opens a tab on a given week (the hours
 // submission email links straight to the week to push to QB).
-export default async function BillsPage({ searchParams }: { searchParams?: { view?: string; week?: string } }) {
+export default async function BillsPage({ searchParams }: { searchParams?: { view?: string; week?: string; q?: string } }) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
@@ -27,5 +27,5 @@ export default async function BillsPage({ searchParams }: { searchParams?: { vie
       ? pageAccess!.includes("/reconciliation")
       : ["owner", "manager"].includes((profile as any)?.role || ""));
   const companyId = await getActiveCompanyId();
-  return <ReconciliationClient companyId={companyId} billingOnly={!fullPowers} initialView={searchParams?.view} initialWeek={searchParams?.week} />;
+  return <ReconciliationClient companyId={companyId} billingOnly={!fullPowers} initialView={searchParams?.view} initialWeek={searchParams?.week} initialSearch={searchParams?.q} />;
 }

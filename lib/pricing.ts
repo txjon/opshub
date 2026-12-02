@@ -57,6 +57,14 @@ export function effectiveShipRate(p: any): number {
 // THE list: lifecycle, item-state and the alerts digest read it from here.
 export const NON_GARMENT = ["accessory","patch","sticker","poster","pin","koozie","banner","flag","lighter","towel","water_bottle","samples","custom","key_chain","woven_labels","bandana","socks","tote","custom_bag","pillow","rug","pens","napkins","balloons","stencils"];
 
+// Does this item have a blank to buy? (Dec 1 2026) Anything with a blank
+// assigned does (a "custom" windbreaker on an Independent Trading blank);
+// a garment does even before one is picked; a sticker, patch or other
+// non-garment with no blank has nothing to buy. ONE rule for the job page's
+// card-purchase list and the Action list.
+export const needsBlankBuy = (it: { garment_type?: string | null; blank_vendor?: string | null; blank_sku?: string | null }): boolean =>
+  !!(it.blank_vendor || it.blank_sku) || !NON_GARMENT.includes(it.garment_type || "");
+
 /**
  * THE blank cost of a product: per-size price × per-size qty, and the same with
  * the buffer folded in. `raw` is what the blanks cost at list; `buffered` is

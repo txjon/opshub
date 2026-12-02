@@ -18,6 +18,7 @@ import { ShippingView } from "./ShippingView";
 import { ContractorHoursView } from "./ContractorHoursView";
 import { isFreightSource } from "@/lib/ups-freight";
 import { allRows } from "@/lib/all-rows";
+import { logCardCharge } from "@/lib/card-charge";
 
 const supabase = createClient();
 
@@ -77,7 +78,7 @@ const money = (n: number) => "$" + Number(n || 0).toLocaleString("en-US", { mini
 // Tolerate "$7,627.20" / "7,627.20" pasted straight from an invoice.
 const parseAmount = (s: string) => parseFloat(String(s).replace(/[^0-9.]/g, "")) || 0;
 
-export default function ReconciliationClient({ companyId, billingOnly = false, initialView, initialWeek }: { companyId: string; billingOnly?: boolean; initialView?: string; initialWeek?: string }) {
+export default function ReconciliationClient({ companyId, billingOnly = false, initialView, initialWeek, initialSearch }: { companyId: string; billingOnly?: boolean; initialView?: string; initialWeek?: string; initialSearch?: string }) {
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [jobs, setJobs] = useState<JobLite[]>([]);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -106,7 +107,8 @@ export default function ReconciliationClient({ companyId, billingOnly = false, i
   const [vendorFilter, setVendorFilter] = useState<string>(""); // "" = all vendors
   const [showForm, setShowForm] = useState(false);
   const [showByVendor, setShowByVendor] = useState(false);
-  const [search, setSearch] = useState("");
+  // ?q= opens the queue already searched (the Action list links a job's line here)
+  const [search, setSearch] = useState(initialSearch || "");
   const [billVendorFilter, setBillVendorFilter] = useState(""); // vendor select for the bills list (189 rows and counting)
   type View = "queue" | "history" | "variances" | "shipping" | "hours";
   const [view, setView] = useState<View>(() => {
@@ -1288,21 +1290,14 @@ function ConfirmCardCharge({ vendor, jobId, onDone }: { vendor: any; jobId: stri
     if (amount <= 0) return;
     setBusy(true); setErr("");
     const poRef = (vendor.items || []).map((it: any) => it.poRef).join(", ").slice(0, 120) || null;
-    const { error } = await supabase.from("cost_entries").insert({
-      source: "decorator_invoice",
-      vendor_id: vendor.apVendorId, vendor_name: vendor.name,
-      vendor_invoice_number: ref.trim() || null,
-      po_ref: poRef, job_id: jobId,
-      amount, expected_amount: vendor.expected ?? null,
-      // charge_type check constraint (mig 098): production/setup_mold/
-      // sample/freight/other — "decoration" bounced, silently. Never again:
-      // errors surface inline.
-      charge_type: "production", status: "matched",
-      bill_method: "credit_card",
-      notes: "Card charge confirmed at reconciliation",
-    } as any);
+    // one write with the job page's "Ordered online" (lib/card-charge)
+    const { error } = await logCardCharge(supabase, {
+      jobId, apVendorId: vendor.apVendorId, vendorName: vendor.name, amount,
+      ref, poRef, expected: vendor.expected ?? null,
+      note: "Card charge confirmed at reconciliation",
+    });
     setBusy(false);
-    if (error) { setErr(error.message); return; }
+    if (error) { setErr(error); return; }
     setOpenC(false); onDone();
   }
   if (!openC) {

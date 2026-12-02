@@ -95,6 +95,7 @@ export type Database = {
           created_at: string;
           match_keys: string[] | null;
           default_bill_method: string;
+          orders_online: boolean;
         };
         Insert: {
           id?: string;
@@ -107,6 +108,7 @@ export type Database = {
           created_at?: string;
           match_keys?: string[] | null;
           default_bill_method?: string;
+          orders_online?: boolean;
         };
         Update: {
           id?: string;
@@ -119,6 +121,7 @@ export type Database = {
           created_at?: string;
           match_keys?: string[] | null;
           default_bill_method?: string;
+          orders_online?: boolean;
         };
         Relationships: [
           { foreignKeyName: "ap_vendors_decorator_id_fkey"; columns: ["decorator_id"]; isOneToOne: false; referencedRelation: "decorators"; referencedColumns: ["id"] }
