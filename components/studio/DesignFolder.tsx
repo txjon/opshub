@@ -45,9 +45,9 @@ const WHO: Record<WFile["who"], string> = { hpd: "HPD", designer: "Designer", cl
 const flatName = (name: string) => name.replace(/\.(psd|psb|tiff?|ai|eps|pdf)$/i, ".png");
 const ext = (name: string) => (name.split(".").pop() || "file").toUpperCase().slice(0, 4);
 
-export function DesignFolder({ sheetId, cardId, items, clientName, archived, numberOf, onClose, onChanged }: {
+export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, archived, numberOf, onClose, onChanged }: {
   sheetId: string;
-  cardId: string;                       // the card it was opened from: the folder's address
+  cardId: string;                       // the card it was opened from
   items: any[];                         // the sheet's cards (the page's, kept fresh by onChanged)
   clientName: string;
   archived: boolean;
@@ -55,6 +55,13 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   onClose: () => void;
   onChanged: () => Promise<void> | void;
 }) {
+  // the folder's address: the card it was opened from, until that card
+  // leaves the board (then another card in the folder)
+  const [cardId, setCardId] = useState(openedFrom);
+  // read through a ref by load/post: an action that moves the address must
+  // not have its trailing reload ask for the card it just removed
+  const cardRef = useRef(openedFrom);
+  const moveTo = (id: string) => { cardRef.current = id; setCardId(id); };
   const [folder, setFolder] = useState<Folder | null>(null);
   const [picked, setPicked] = useState<string[]>([]);          // working file ids, tap order
   const [busy, setBusy] = useState("");                         // what's happening, in words
@@ -79,7 +86,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const api = `/api/studio/line-sheets/${sheetId}`;
 
   const load = async () => {
-    const j = await fetch(`${api}/folder?card=${encodeURIComponent(cardId)}`).then(r => r.json()).catch(() => ({ error: "Couldn't open the folder" }));
+    const j = await fetch(`${api}/folder?card=${encodeURIComponent(cardRef.current)}`).then(r => r.json()).catch(() => ({ error: "Couldn't open the folder" }));
     if (j.error) { setErr(j.error); return; }
     setFolder(j); setTitle(j.design?.title || "");
     setPicked(p => p.filter(id => (j.files as WFile[]).some(f => f.id === id)));
@@ -105,7 +112,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const files = folder?.files || [];
   const name = folder?.design?.title || anchor?.name || "Untitled";
   const post = async (body: any) => {
-    const r = await fetch(`${api}/folder`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ card: cardId, ...body }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
+    const r = await fetch(`${api}/folder`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ card: cardRef.current, ...body }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
     if (r.error) throw new Error(r.error);
     return r;
   };
@@ -193,18 +200,49 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     // nothing showable (a PSD whose preview couldn't be made, an AI file): say so
     else if (!pic) setErr(`Filed in working files. ${up.length === 1 ? "It has" : "They have"} no picture to show yet, so the card kept its mockup.`);
   }, list.length);
-  const takeOff = async (card: any) => {
+  // A card's pictures belong in working files: before a card leaves the
+  // board, any picture of its that isn't a working file becomes one (so
+  // taking a card off never loses art, Jon Dec 1).
+  const keepPictures = async (card: any) => {
+    const have = new Set(files.flatMap(f => [f.driveId, f.picture].filter(Boolean) as string[]));
+    for (const im of (card.images || []) as any[]) {
+      if (!im?.driveId || have.has(im.driveId)) continue;
+      const nm = im.name || `${card.name || "card"}.png`;
+      const mime = /\.jpe?g$/i.test(nm) ? "image/jpeg" : /\.webp$/i.test(nm) ? "image/webp" : /\.gif$/i.test(nm) ? "image/gif" : "image/png";
+      await post({ addFile: { driveId: im.driveId, name: nm, mime } });
+      have.add(im.driveId);
+    }
+  };
+  // Off the board, back to working files: the × and a drag up to the rail.
+  // Never published = it goes (or drops, when it's the folder's last card
+  // holding files); published = it leaves the client's Planner (kept in
+  // history). Its pictures stay in working files either way.
+  const takeOff = async (card: any, opts: { asked?: boolean } = {}) => {
     const published = card.added_in != null;
-    // the folder's last card, holding files or an order: the server drops it instead (lib/planner-folders)
-    const lastHolding = !!card.brief_id && (folder?.cardIds || []).length <= 1 && (!!folder?.files?.length || orders.length > 0);
-    if (!await confirm({ title: `Take ${card.name || "this card"} off the board?`, message: published ? "It leaves the client's Planner now (kept in history). Its files stay in Working files." : lastHolding ? "It's this folder's only card, so it moves to Dropped under the board instead of going for good. Bring it back from there to reach its files." : "It was never published, so it just goes.", confirmLabel: "Take it off", confirmColor: C.red })) return;
+    if (!opts.asked && !await confirm({ title: `Take ${card.name || "this card"} off the board?`, message: published ? "It leaves the client's Planner now (kept in history). Its picture stays in Working files." : "Its picture stays in Working files, so you can put it back on the board any time.", confirmLabel: "Take it off", confirmColor: C.red })) return;
     run("Taking it off…", async () => {
+      await keepPictures(card);
+      let gone = false;
       if (published) await patchItem({ id: card.id, drop: true });
       else {
         const r = await fetch(`${api}/items`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: card.id }) }).then(x => x.json());
         if (r.error) throw new Error(r.error);
+        gone = !r.dropped;
+      }
+      // the folder was opened from this card: it moves to another of its cards
+      if (card.id === cardId) {
+        const next = cards.find(c => c.id !== card.id);
+        if (next) moveTo(next.id);
+        else if (gone) onClose();
       }
     });
+  };
+  // a card dragged up onto working files: published ones still ask first
+  const toWork = (id: string) => {
+    const card = cards.find(c => c.id === id);
+    if (!card) return;
+    if (card.added_in != null) takeOff(card);
+    else takeOff(card, { asked: true });
   };
   const removeFile = async (f: WFile) => {
     if (!await confirm({ title: `Delete ${f.name}?`, message: `It goes to Drive's trash (recoverable for 30 days). ${clientName}'s board doesn't change: a card showing this picture keeps it.`, confirmLabel: "Delete", confirmColor: C.red })) return;
@@ -248,15 +286,17 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
 
   // drag plumbing: working files carry their ids; desktop files carry Files
   const WORK = "application/x-opshub-work";
+  const CARD = "application/x-opshub-card";      // a board card, dragged back to working files
   const has = (e: React.DragEvent, t: string) => Array.from(e.dataTransfer.types).includes(t);
-  const zone = (key: string, onWork: ((ids: string[]) => void) | null, onFiles: ((l: File[]) => void) | null) => ({
-    onDragOver: (e: React.DragEvent) => { if ((onWork && has(e, WORK)) || (onFiles && has(e, "Files"))) { e.preventDefault(); e.stopPropagation(); setOver(key); } },
+  const zone = (key: string, onWork: ((ids: string[]) => void) | null, onFiles: ((l: File[]) => void) | null, onCard: ((id: string) => void) | null = null) => ({
+    onDragOver: (e: React.DragEvent) => { if ((onWork && has(e, WORK)) || (onFiles && has(e, "Files")) || (onCard && has(e, CARD))) { e.preventDefault(); e.stopPropagation(); setOver(key); } },
     onDragLeave: (e: React.DragEvent) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver(o => o === key ? null : o); },
     onDrop: (e: React.DragEvent) => {
       e.preventDefault(); e.stopPropagation(); setOver(null);
       if (archived) return;
-      const ids = e.dataTransfer.getData(WORK);
-      if (ids && onWork) onWork(ids.split(",").filter(Boolean));
+      const ids = e.dataTransfer.getData(WORK), card = e.dataTransfer.getData(CARD);
+      if (card && onCard) onCard(card);
+      else if (ids && onWork) onWork(ids.split(",").filter(Boolean));
       else if (e.dataTransfer.files.length && onFiles) onFiles(Array.from(e.dataTransfer.files));
     },
   });
@@ -331,7 +371,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
             const card = target ? cards.find(c => c.id === target) : null;
             if (card) dropOnCard(card, list); else addWorking(list);
           }} />
-          <div {...zone("work", null, archived ? null : addWorking)}
+          <div {...zone("work", null, archived ? null : addWorking, archived ? null : toWork)}
             style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(104px, 1fr))", gap: 10, padding: 12, borderRadius: 14, background: C.bg, border: `1.5px dashed ${over === "work" ? C.amber : C.line}` }}>
             {files.map(f => {
               const on = picked.includes(f.id);
@@ -361,7 +401,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
         </div>
 
         <div style={{ textAlign: "center", fontSize: 12, color: picked.length ? C.amber : C.faint, margin: "14px 0 0", fontWeight: picked.length ? 700 : 400 }}>
-          {picked.length ? `${picked.length} picked. Drag them down to the board, tap a card to swap its mockup, or Send to designer below.` : "↓ Drag down to show the client ↓"}
+          {picked.length ? `${picked.length} picked. Drag them down to the board, tap a card to swap its mockup, or Send to designer below.` : "↓ Drag down to show the client · drag a card up to take it off the board ↑"}
         </div>
 
         {/* ON THE BOARD */}
@@ -377,6 +417,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
               const face = c.images?.[0]?.driveId;
               return (
                 <div key={c.id} {...zone(`card:${c.id}`, archived ? null : ids => swap(c, ids[0]), archived ? null : l => dropOnCard(c, l))}
+                  draggable={!archived} onDragStart={e => { e.dataTransfer.setData(CARD, c.id); e.dataTransfer.effectAllowed = "move"; }}
                   onClick={() => { if (picked.length === 1 && !archived) swap(c, picked[0]); else if (picked.length > 1) setErr("Pick one file to swap a card's mockup"); }}
                   style={{ position: "relative", minWidth: 0, background: C.panel, borderRadius: 12, overflow: "hidden", border: `2px solid ${over === `card:${c.id}` ? C.amber : C.line2}`, cursor: picked.length === 1 ? "copy" : "default" }}>
                   <div style={{ aspectRatio: "1", background: "#fff" }}>{face && <Thumb id={face} fit="contain" />}</div>
