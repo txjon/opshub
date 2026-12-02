@@ -1,7 +1,7 @@
 // PAID BUT NO POs (Dec 1 2026). HPD-2610-004 was paid Oct 5 and sat until
 // Dec 1 with its PO unsent: the one-time "PAID" email didn't exist yet, and
 // nothing else ever raised it. A one-shot email can be missed; this can't.
-// Every morning the daily digest (lib/daily-digest) leads with every job
+// Every morning the Action list (lib/action-list) leads with every job
 // that's been paid for more than GRACE_DAYS with POs still to send (the same
 // rule as the PAID email: lib/payment-notify posOutstanding). A job stays on
 // it every day until its POs are out.
@@ -17,11 +17,13 @@ export type WaitingJob = { jobId: string; jobNumber: string; client: string; tit
 
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
 
-export async function paidWithoutPOs(db: any): Promise<WaitingJob[]> {
+export async function paidWithoutPOs(db: any, companyId?: string): Promise<WaitingJob[]> {
   const today = todayPacific();
-  const jobs = await allRows<any>((f, t) => db.from("jobs")
-    .select("id, job_number, title, phase, is_test, type_meta, costing_data, clients(name, is_internal)")
-    .in("phase", ACTIVE).order("id").range(f, t));
+  const jobs = await allRows<any>((f, t) => {
+    let q = db.from("jobs").select("id, job_number, title, phase, is_test, type_meta, costing_data, clients(name, is_internal)").in("phase", ACTIVE);
+    if (companyId) q = q.eq("company_id", companyId);
+    return q.order("id").range(f, t);
+  });
   const live = jobs.filter(j => !j.is_test && !j.clients?.is_internal);
   if (!live.length) return [];
   const ids = live.map(j => j.id);

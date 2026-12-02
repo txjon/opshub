@@ -1,29 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveCompany } from "@/lib/company";
-import { loadInbox } from "@/lib/inbox";
-import { loadHouseCounts } from "@/lib/house-counts";
+import { createClient as createAdmin } from "@supabase/supabase-js";
+import { loadHouse, houseFor } from "@/lib/house";
 
 export const dynamic = "force-dynamic";
 
-// GET  /api/inbox → { count, items, sections, total }
-//      items/count = the inbox (external words); sections = per-page "your
-//      move" counts under The House (lib/house-counts); total = their sum,
-//      the number on The House badge.
+// GET  /api/inbox → { count, sections } for the sidebar: count = the House
+//      badge (every flag on the viewer's Action list), sections = flags per
+//      department (Intake, Projects, The Studio, Production, Releases,
+//      Billing). ONE source with The House and the 9am email
+//      (lib/action-list, cached a minute in lib/house).
 // POST /api/inbox { key, note } → clears one item as handled (proof revisions;
 //      vendor flags resolve on the assignment, briefs on hpd_last_seen_at)
 export async function GET() {
   try {
     const sb = await createClient();
     const { data: { user } } = await sb.auth.getUser();
-    if (!user) return NextResponse.json({ count: 0, items: [], sections: null, total: 0 });
+    if (!user) return NextResponse.json({ count: 0, sections: null });
+    const { data: prof } = await sb.from("profiles").select("role, is_god, page_access").eq("id", user.id).maybeSingle();
     const company = await getActiveCompany();
-    const items = await loadInbox(sb, company.id);
-    const { total, ...sections } = await loadHouseCounts(sb, company.id, company.slug, items);
-    return NextResponse.json({ count: items.length, items, sections, total });
+    const db = createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+    const { list } = await loadHouse(db, company);
+    const p = prof as any;
+    const view = houseFor(list, { role: p?.role, isGod: p?.is_god === true, pageAccess: p?.page_access });
+    return NextResponse.json({ count: view.total, sections: Object.fromEntries(view.depts.map(d => [d.key, d.count])) });
   } catch (e: any) {
     console.error("[inbox]", e?.message || e);
-    return NextResponse.json({ count: 0, items: [], sections: null, total: 0 });
+    return NextResponse.json({ count: 0, sections: null });
   }
 }
 

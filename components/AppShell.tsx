@@ -118,10 +118,10 @@ export function AppShell({
       sessionStorage.setItem("opshub:path", pathname || "");
     } catch {}
   }, [pathname]);
-  // Per-section "your move" counts under The House (lib/house-counts) —
-  // greyed next to Intake / Projects / The Studio / Production.
+  // Department counts from the Action list (lib/action-list via /api/inbox):
+  // greyed next to each department's page, wherever it sits in the nav.
   const [houseCounts, setHouseCounts] = useState<Record<string, number> | null>(null);
-  const HOUSE_SECTION_BY_HREF: Record<string, string> = { "/intake": "intake", "/projects": "projects", "/jobs": "projects", "/studio": "studio", "/production2": "production", "/production": "production" };
+  const HOUSE_SECTION_BY_HREF: Record<string, string> = { "/intake": "intake", "/projects": "projects", "/jobs": "projects", "/studio": "studio", "/production2": "production", "/production": "production", "/drops": "releases", "/billing": "billing" };
 
   useEffect(() => {
     let cancelled = false;
@@ -131,8 +131,8 @@ export function AppShell({
         if (!res.ok) return;
         const body = await res.json();
         if (cancelled) return;
-        // pink pillar badge = the INBOX (someone outside is waiting on us);
-        // the grey section numbers carry the workload (Jon, Sep 16)
+        // pink badge = everything on this person's Action list; the grey
+        // numbers = the same list by department (Jon, Dec 1: one count)
         setInboxCount(Number(body.count) || 0);
         setHouseCounts(body.sections || null);
       } catch {}
@@ -252,7 +252,7 @@ export function AppShell({
                 {children.map((item: any) => {
                   const isActive = pathname === item.href || pathname?.startsWith(item.href + "/");
                   const showBadge = item.href === "/house" && inboxCount > 0;
-                  const sectionKey = g.key === "labs" ? HOUSE_SECTION_BY_HREF[item.href] : undefined;
+                  const sectionKey = HOUSE_SECTION_BY_HREF[item.href];
                   const sectionCount = sectionKey && houseCounts ? houseCounts[sectionKey] || 0 : 0;
                   return (
                     <Link key={item.href} href={item.href}
@@ -434,7 +434,7 @@ function MobileNavMenu({ groups, homes, currentGroup, pathname, inboxCount, sect
                   </button>
                 )}
               </div>
-              {open && children.map(i => row(i.href, i.label, { indent: true, count: g.key === "labs" && sectionCounts ? sectionCounts[sectionByHref[i.href] || ""] || 0 : 0 }))}
+              {open && children.map(i => row(i.href, i.label, { indent: true, count: sectionCounts ? sectionCounts[sectionByHref[i.href] || ""] || 0 : 0 }))}
             </div>
           );
         })}
