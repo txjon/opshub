@@ -99,7 +99,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     // A plain upload is named by its file, minus the extension (Jon, Nov 2026:
     // mockups are saved with descriptive names). A split stays unnamed.
     sheet_id: params.id,
-    name: from ? null : (String(i.name || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim().slice(0, 140) || null), sort: sortAt(k),
+    // (a folder can name it instead: a file called by an id gets the folder's name)
+    name: from ? null : (String(i.cardName || "").trim().slice(0, 140) || String(i.name || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim().slice(0, 140) || null), sort: sortAt(k),
     // a split keeps a pending Replace's stand-in, so the client still sees a picture
     images: [{ id: newImageId(), driveId: String(i.driveId), name: i.name || null, ...(Number(i.size) > 0 ? { size: Number(i.size) } : {}), ...(from && i.replaces?.driveId ? { replaces: { driveId: String(i.replaces.driveId), name: i.replaces.name || null, ...(i.replaces.fromClient ? { fromClient: true } : {}) } } : {}), ...(from && i.fromClient ? { fromClient: true } : {}) }],
     ...(from?.added_in != null ? { added_in: from.added_in, item_no: nextNo++ } : {}),

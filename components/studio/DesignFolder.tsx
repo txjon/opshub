@@ -42,6 +42,18 @@ function Thumb({ id, fit, size }: { id: string; fit: "cover" | "contain"; size?:
 }
 const WHO: Record<WFile["who"], string> = { hpd: "HPD", designer: "Designer", client: "Client" };
 // a card shows a flat picture: a PSD's preview is named as the PNG it is
+// A card's name from its file, in the folder (Dec 2 2026). Files named by a
+// machine make bad card names: an id inside the name (a mockup made from an
+// id-named file reads "<id> mockup front White") becomes the folder's name;
+// a name that is nothing but a camera or screenshot name is the folder's
+// name outright. Anything else keeps its file name (the server's rule).
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const cardNameFor = (file: string, folder: string): string | null => {
+  const base = file.replace(/\.[a-z0-9]{2,5}$/i, "").trim();
+  if (!base || /^[0-9a-f-]{12,}$/i.test(base) || /^(img|dsc|dscn|pxl|image|photo|screenshot|screen shot)[\s_-]*[\d\s_.:-]*(at[\s\d.:apm-]*)?$/i.test(base)) return folder;
+  if (UUID.test(base)) { UUID.lastIndex = 0; return base.replace(UUID, folder).replace(/\s+/g, " ").trim(); }
+  return null;
+};
 const flatName = (name: string) => name.replace(/\.(psd|psb|tiff?|ai|eps|pdf)$/i, ".png");
 const ext = (name: string) => (name.split(".").pop() || "file").toUpperCase().slice(0, 4);
 
@@ -68,6 +80,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
   const [err, setErr] = useState("");
   const [over, setOver] = useState<string | null>(null);        // the drop target under a drag
   const [bringing, setBringing] = useState(false);              // the "bring in a card" picker
+  const [naming, setNaming] = useState<{ id: string; v: string } | null>(null);   // a card being renamed
   const [title, setTitle] = useState("");
   const [request, setRequest] = useState<{ design: string; picks: string[] } | null>(null);  // the designer request: its design and the Drive ids going
   const [notice, setNotice] = useState("");
@@ -176,7 +189,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
     if (!showable.length) throw new Error(chosen.length ? "Those files have no picture to show. Drag a PNG or JPG." : "Pick a working file first");
     // the cards belong to this design: a lone card's folder becomes one now
     const design = folder?.design?.id || (await post({ title: name })).design;
-    const r = await fetch(`${api}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ briefId: design, images: showable.map(f => ({ driveId: f.picture, name: f.picture !== f.driveId ? flatName(f.name) : f.name })) }) }).then(x => x.json()).catch(() => ({ error: "Couldn't add to the board" }));
+    const r = await fetch(`${api}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ briefId: design, images: showable.map(f => ({ driveId: f.picture, name: f.picture !== f.driveId ? flatName(f.name) : f.name, ...(cardNameFor(f.name, name) ? { cardName: cardNameFor(f.name, name) } : {}) })) }) }).then(x => x.json()).catch(() => ({ error: "Couldn't add to the board" }));
     if (r.error) throw new Error(r.error);
     setPicked([]);
     if (showable.length < chosen.length) setErr(`${chosen.length - showable.length} had no picture to show and stayed in working files`);
@@ -424,7 +437,17 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
                   {!archived && <button onClick={e => { e.stopPropagation(); takeOff(c); }} aria-label={`Take ${c.name || "this card"} off the board`} title="Take off the board" style={{ position: "absolute", top: 6, right: 6, width: 24, height: 24, borderRadius: 999, border: "none", background: "rgba(10,10,10,.82)", color: "#fff", fontSize: 14, cursor: "pointer", lineHeight: 1 }}>×</button>}
                   <div style={{ padding: "8px 9px 10px" }}>
                     {numberOf(c) && <div style={{ fontFamily: C.mono, fontSize: 10.5, color: C.faint }}>#{numberOf(c)}</div>}
-                    <div title={c.name || undefined} style={{ fontSize: 12.5, fontWeight: 800, lineHeight: 1.2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name || "Untitled"}</div>
+                    {naming?.id === c.id ? (
+                      <input autoFocus value={naming?.v || ""} onClick={e => e.stopPropagation()} onChange={e => setNaming({ id: c.id, v: e.target.value })} aria-label="Card name"
+                        onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setNaming(null); }}
+                        onBlur={() => { const v = (naming?.v || "").trim(); setNaming(null); if (v && v !== (c.name || "")) run("Renaming…", async () => { await patchItem({ id: c.id, name: v }); }); }}
+                        style={{ width: "100%", boxSizing: "border-box", fontSize: 12.5, fontWeight: 800, padding: "2px 4px", borderRadius: 6, border: `1px solid ${C.line}`, background: C.bg, color: C.text, fontFamily: C.font, outline: "none" }} />
+                    ) : (
+                      <div title={archived ? (c.name || undefined) : "Click to rename"} onClick={e => { if (archived) return; e.stopPropagation(); setNaming({ id: c.id, v: c.name || "" }); }}
+                        style={{ fontSize: 12.5, fontWeight: 800, lineHeight: 1.2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", cursor: archived ? "default" : "text" }}>
+                        <span style={{ borderBottom: archived ? "none" : "1px dotted currentColor" }}>{c.name || "Untitled"}</span>
+                      </div>
+                    )}
                     <div style={{ fontSize: 11, marginTop: 4, color: hot ? C.amber : C.dim, fontWeight: hot ? 700 : 400 }}>{w}</div>
                   </div>
                 </div>
