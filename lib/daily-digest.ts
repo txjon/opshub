@@ -1,5 +1,5 @@
-// THE DAILY DIGEST (rebuilt Dec 1 2026 in the Planner digest's look). Every
-// morning api/cron/alerts sends ONE email to Jon and production: a row per
+// THE DAILY DIGEST (rebuilt Dec 1 2026 in the Planner digest's look). 9am
+// Pacific, Monday to Friday, api/cron/alerts sends ONE email to production: a row per
 // job that needs something, with its picture, what's wrong in words, and a
 // button straight to it. Most urgent first:
 //   needs you today → paid with POs not out, payment overdue, ship date passed
@@ -153,7 +153,7 @@ export function renderDigest(rows: DigestRow[], todayIso = todayPacific()): { su
   <div style="font-size:11px;color:#888;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;margin-bottom:6px;">OpsHub &middot; Daily digest &middot; ${esc(date)}</div>
   <div style="font-size:24px;font-weight:800;margin:0 0 22px;line-height:1.2;">${headline}</div>
   ${sections}
-  <div style="font-size:12px;color:#999;line-height:1.5;">Every morning: jobs that need something, most urgent first. A job leaves the list once it's handled. Put a job On hold to park it.</div>
+  <div style="font-size:12px;color:#999;line-height:1.5;">Weekday mornings at 9: jobs that need something, most urgent first. A job leaves the list once it's handled. Put a job On hold to park it.</div>
 </div>`.trim();
   const text = [`${headline} (${date})`, ...SECTIONS.map((title, rank) => {
     const mine = rows.filter(r => r.rank === rank);

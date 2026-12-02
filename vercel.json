@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/alerts",
-      "schedule": "0 13 * * *"
+      "schedule": "0 16,17 * * 1-5"
     },
     {
       "path": "/api/cron/costing-health",
