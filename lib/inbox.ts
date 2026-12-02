@@ -30,6 +30,10 @@ export type InboxItem = {
   who?: "client" | "designer";
 };
 
+// a failed read must never look like "nothing waiting": it throws, and the
+// Action list (lib/action-list) fails loudly instead of going quiet
+const rows = (r: any): any[] => { if (r.error) throw new Error(`inbox: ${r.error.message}`); return (r.data || []) as any[]; };
+
 export async function loadInbox(sb: any, companyId: string): Promise<InboxItem[]> {
   const [proofs, flags, briefs, cleared] = await Promise.all([
     // scoped to this company through the job (a service-role caller has no
@@ -37,20 +41,20 @@ export async function loadInbox(sb: any, companyId: string): Promise<InboxItem[]
     sb.from("item_files")
       .select("id, notes, created_at, items!inner(id, name, job_id, jobs!inner(id, job_number, phase, company_id, clients(name)))")
       .eq("approval", "revision_requested").is("superseded_at", null).eq("items.jobs.company_id", companyId)
-      .then((r: any) => (r.data || []) as any[]),
+      .then(rows),
     sb.from("decorator_assignments")
       .select("item_id, decorator_id, last_issue_note, last_issue_at, items!inner(id, name, job_id, jobs!inner(id, job_number, phase, company_id, clients(name))), decorators(name, short_code)")
       .not("last_issue_at", "is", null).is("issue_resolved_at", null).eq("items.jobs.company_id", companyId)
-      .then((r: any) => (r.data || []) as any[]),
+      .then(rows),
     sb.from("art_briefs")
       .select("id, title, state, hpd_last_seen_at, updated_at, clients(name)")
       .eq("company_id", companyId)
       .is("client_aborted_at", null).is("deleted_at", null)
       .not("state", "in", "(killed,shelved)")
       .or("source.is.null,source.neq.planner")   // a Planner card's folder (mig 225) asks nothing of anyone
-      .then((r: any) => (r.data || []) as any[]),
+      .then(rows),
     sb.from("inbox_cleared").select("key").eq("company_id", companyId)
-      .then((r: any) => new Set(((r.data || []) as any[]).map(x => x.key))),
+      .then((r: any) => new Set(rows(r).map(x => x.key))),
   ]);
 
   const items: InboxItem[] = [];
