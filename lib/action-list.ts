@@ -111,14 +111,19 @@ async function cardChargesDue(db: Db, today: string, companyId?: string): Promis
 }
 
 // Invoices to finalize (the old House's close-out): shipped and invoiced,
-// the invoice not yet squared with the actuals. A backlog, so weekly.
+// the invoice not yet squared with the actuals, and money still open. Paid in
+// full is done (Jon, Dec 1: the only reason to come back is the client
+// reaching out, and then the client is the call to action). Weekly.
 async function invoicesToFinalize(db: Db, companyId?: string): Promise<Map<string, Flag[]>> {
   const jobs = await allRows<any>((f, t) => scoped(db.from("jobs")
-    .select("id, job_number, phase, shipping_route, fulfillment_status, type_meta, qb_invoice_number, qb_invoice_id, costing_summary, is_test, items(id, pipeline_stage, shipping_route, forwarded_at, webstore_entered_at, archived_at)")
+    .select("id, job_number, phase, shipping_route, fulfillment_status, type_meta, qb_invoice_number, qb_invoice_id, costing_summary, is_test, items(id, pipeline_stage, shipping_route, forwarded_at, webstore_entered_at, archived_at), payment_records(amount, status)")
     .not("qb_invoice_id", "is", null).is("type_meta->>qb_variance_pushed_at", null).not("phase", "in", "(cancelled,on_hold)"), companyId).order("id").range(f, t));
   const out = new Map<string, Flag[]>();
   for (const j of jobs) {
     if (j.is_test) continue;
+    const paid = ((j.payment_records || []) as any[]).filter(p => p.status === "paid" || p.status === "partial").reduce((a, p) => a + (Number(p.amount) || 0), 0);
+    const total = Number(j.type_meta?.qb_total_with_tax) || 0;
+    if (total > 0 && paid >= total - 1) continue;   // paid in full: nothing to do
     const inv = deriveInvoice(j, (j.items || []).filter((i: any) => !i.archived_at), []);
     if (inv.isFullyShipped && !inv.variancePushedAt) addTo(out, j.id, { rank: 3, tag: "INVOICE TO FINALIZE", owner: "Drake", dept: "billing", gate: "/invoices", screenOnly: true, line: `Everything shipped. Square invoice #${j.qb_invoice_number || ""} with the actuals and push it` });
   }
