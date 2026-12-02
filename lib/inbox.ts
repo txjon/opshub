@@ -32,13 +32,15 @@ export type InboxItem = {
 
 export async function loadInbox(sb: any, companyId: string): Promise<InboxItem[]> {
   const [proofs, flags, briefs, cleared] = await Promise.all([
+    // scoped to this company through the job (a service-role caller has no
+    // RLS to lean on: lib/action-list runs this as the server)
     sb.from("item_files")
-      .select("id, notes, created_at, items(id, name, job_id, jobs(id, job_number, phase, clients(name)))")
-      .eq("approval", "revision_requested").is("superseded_at", null)
+      .select("id, notes, created_at, items!inner(id, name, job_id, jobs!inner(id, job_number, phase, company_id, clients(name)))")
+      .eq("approval", "revision_requested").is("superseded_at", null).eq("items.jobs.company_id", companyId)
       .then((r: any) => (r.data || []) as any[]),
     sb.from("decorator_assignments")
-      .select("item_id, decorator_id, last_issue_note, last_issue_at, items(id, name, job_id, jobs(id, job_number, phase, clients(name))), decorators(name, short_code)")
-      .not("last_issue_at", "is", null).is("issue_resolved_at", null)
+      .select("item_id, decorator_id, last_issue_note, last_issue_at, items!inner(id, name, job_id, jobs!inner(id, job_number, phase, company_id, clients(name))), decorators(name, short_code)")
+      .not("last_issue_at", "is", null).is("issue_resolved_at", null).eq("items.jobs.company_id", companyId)
       .then((r: any) => (r.data || []) as any[]),
     sb.from("art_briefs")
       .select("id, title, state, hpd_last_seen_at, updated_at, clients(name)")
