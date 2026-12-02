@@ -19,6 +19,20 @@ export async function notifyClientPaid(db: any, jobId: string, amount: number): 
   }
 }
 
+/** POs still to send on a job: the vendors its live items print with that
+ *  have no PO out yet. A job with no vendors and no POs that's still early
+ *  needs them too (nothing's been set up). ONE rule for the paid email and
+ *  the paid-but-no-POs check (lib/paid-no-pos). */
+export function posOutstanding(job: { phase: string; type_meta?: any; costing_data?: any }, liveItemIds: Set<string>): { needs: boolean; unsent: string[] } {
+  const sent = new Set(((job.type_meta?.po_sent_vendors || []) as string[]).map(v => (v || "").toLowerCase().trim()));
+  const vendors = new Map<string, string>();
+  for (const p of (job.costing_data?.costProds || []) as any[]) {
+    if (liveItemIds.has(p?.id) && p?.printVendor) vendors.set(String(p.printVendor).toLowerCase().trim(), String(p.printVendor).trim());
+  }
+  const unsent = Array.from(vendors).filter(([k]) => !sent.has(k)).map(([, name]) => name);
+  return { needs: unsent.length > 0 || (vendors.size === 0 && sent.size === 0 && EARLY.has(job.phase)), unsent };
+}
+
 /** The facts for the email, read fresh after the payment is written. */
 export async function clientPaidEvent(db: any, jobId: string, amount: number): Promise<InternalEvent | null> {
   const { data: job } = await db.from("jobs")
@@ -44,15 +58,9 @@ export async function clientPaidEvent(db: any, jobId: string, amount: number): P
 
   // What's next: POs still to send → the order gate; POs out → production is
   // moving; complete → just settling the balance.
-  const sent = new Set(((job.type_meta?.po_sent_vendors || []) as string[]).map(v => (v || "").toLowerCase().trim()));
-  const liveIds = new Set(list.map(i => i.id));
-  const vendors = new Set(((job.costing_data?.costProds || []) as any[])
-    .filter(p => liveIds.has(p?.id) && p?.printVendor)
-    .map(p => String(p.printVendor).toLowerCase().trim()));
-  const unsent = Array.from(vendors).some(v => !sent.has(v));
   const stage: "needs_pos" | "in_motion" | "complete" =
     job.phase === "complete" ? "complete"
-    : unsent || (vendors.size === 0 && sent.size === 0 && EARLY.has(job.phase)) ? "needs_pos"
+    : posOutstanding(job, new Set(list.map(i => i.id))).needs ? "needs_pos"
     : "in_motion";
 
   return {

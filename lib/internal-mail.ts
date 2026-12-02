@@ -37,6 +37,9 @@ export type InternalEvent =
       amount: number; paidTotal: number; invoiceTotal: number;
       items: { name: string; units: number }[];
       stage: "needs_pos" | "in_motion" | "complete" }
+  // Every morning: jobs paid more than a few days ago with POs still to send
+  // (lib/paid-no-pos). Repeats daily until each one's POs are out.
+  | { kind: "paid_no_pos"; jobs: { jobId: string; jobNumber: string; client: string; title: string; paidOn: string; days: number; amount: number; unsent: string[] }[] }
   | { kind: "drop_ready"; client: string; title: string; targetLive?: string | null; newLines: number; pipeLines: number }
   | { kind: "idea_greenlit"; client: string; title: string; door: "order" | "later"; productCount: number; jobId?: string | null; jobNumber?: string | null }
   | { kind: "product_run"; client: string; title: string; units: number; jobId: string; jobNumber: string }
@@ -184,6 +187,28 @@ ${itemLines}
 ${next}`,
       };
     }
+    case "paid_no_pos": {
+      const $ = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const n = e.jobs.length, oldest = e.jobs[0]?.days || 0;
+      const rows = e.jobs.map((j, i) => `${i + 1}. ${j.jobNumber} (${j.client})${j.title ? ` ${j.title}` : ""}
+   Paid ${j.paidOn}, ${j.days} days ago (${$(j.amount)})
+   POs to send: ${j.unsent.length ? j.unsent.join(", ") : "none set up yet (no vendors on the job)"}
+   ${APP}/jobs/${j.jobId}`).join("\n\n");
+      return {
+        to: [DEPT.labs],
+        subject: `WAITING ON POs — ${n} paid job${n === 1 ? "" : "s"}, oldest ${oldest} days`,
+        text: `${n === 1 ? "This job is" : `These ${n} jobs are`} paid, and ${n === 1 ? "its" : "their"} POs still aren't out. The client's money is in and nothing is moving.
+
+${rows}
+
+DO THIS, for each one:
+1. Open the job
+2. Purchasing & Production: order the blanks and send the POs
+3. If it's waiting on something real (proofs, blanks, the client), put it On hold so it drops off this list
+
+DONE WHEN: every PO is out. A job stays on this email every morning until it is.`,
+      };
+    }
     case "client_info_updated":
       return {
         to: [DEPT.billing],
@@ -324,7 +349,10 @@ export async function sendInternalMail(e: InternalEvent): Promise<void> {
   try {
     const { to, subject, text } = build(e);
     const resend = new Resend(process.env.RESEND_API_KEY!);
-    await resend.emails.send({ from: "OpsHub <production@housepartydistro.com>", to, subject, text });
+    // Resend reports a refused send in its result, it doesn't throw: without
+    // this check a failed email was logged as sent
+    const { error } = await resend.emails.send({ from: "OpsHub <production@housepartydistro.com>", to, subject, text });
+    if (error) { console.error("[internal-mail] not sent:", e.kind, error.message || error); return; }
     // append-only audit (mail_log, mig 144) — nothing in phase/date/wire
     // logic reads this table; a log failure never sinks the send either
     try {
