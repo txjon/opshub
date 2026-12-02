@@ -391,6 +391,22 @@ export function forEmail(list: ActionList): ActionList {
   return { ...list, rows };
 }
 
+// A flag's identity across a day's sends: the row and the tag, never the
+// wording ("15 days ago" changes daily). The follow-ups (api/cron/alerts at
+// 12, 3 and 6) diff these against what today's sends already carried.
+export const flagKey = (r: ActionRow, f: Flag) => `${r.key}|${f.tag}`;
+export const listKeys = (list: ActionList) => list.rows.flatMap(r => r.flags.map(f => flagKey(r, f)));
+
+// What's new since today's earlier sends: only flags none of them carried.
+export function onlyNew(list: ActionList, seen: Set<string>): ActionList {
+  const rows: ActionRow[] = [];
+  for (const r of list.rows) {
+    const flags = r.flags.filter(f => !seen.has(flagKey(r, f)));
+    if (flags.length) rows.push({ ...r, flags, rank: flags[0].rank });
+  }
+  return { rows, onHold: { count: 0, oldestDays: 0 } };
+}
+
 // One viewer's list (The House, the sidebar): flags they can't open the page
 // for drop (money stays with the money pages), and rows left empty go.
 export function forViewer(list: ActionList, canOpen: (path: string) => boolean): ActionList {
@@ -447,15 +463,20 @@ export const INTRO = [
   "The goal is an empty email. When there's nothing to do, it doesn't send.",
 ];
 
-export function renderActionEmail(d: ActionList, todayIso = todayPacific(), opts: { intro?: boolean } = {}): { subject: string; html: string; text: string } {
+// followUp: a 12/3/6 update carrying only what's new since the last send,
+// with the morning's score (how many of the 9am flags are handled)
+export type FollowUp = { at: string; since: string; handled: number; of: number };
+export function renderActionEmail(d: ActionList, todayIso = todayPacific(), opts: { intro?: boolean; followUp?: FollowUp } = {}): { subject: string; html: string; text: string } {
+  const fu = opts.followUp;
   const rows = d.rows;
   const holdLine = d.onHold.count ? `${plural(d.onHold.count, "job")} on hold, the oldest for ${plural(d.onHold.oldestDays, "day")}. Cancel the dead ones so they stop counting.` : "";
   const now = rows.filter(r => r.rank === 0).length;
   const date = new Date(`${todayIso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
   // the subject is the one thing to do first (Jon: a call to action, not KPIs)
   const top = rows[0];
-  const subject = top ? `${actionFor(top)}${rows.length > 1 ? `, then ${rows.length - 1} more` : ""}` : "Action list: nothing waiting";
-  const headline = now ? `${now} job${now === 1 ? " needs" : "s need"} you today` : `${plural(rows.length, "job")} to keep an eye on`;
+  const subject = top ? `${fu ? "New: " : ""}${actionFor(top)}${rows.length > 1 ? `, then ${rows.length - 1} more` : ""}` : "Action list: nothing waiting";
+  const headline = fu ? `${plural(rows.length, "new thing")} since ${fu.since}` : now ? `${now} job${now === 1 ? " needs" : "s need"} you today` : `${plural(rows.length, "job")} to keep an eye on`;
+  const score = fu && fu.of ? `Since 9am: ${fu.handled} of ${fu.of} handled.${fu.handled < fu.of ? ` ${fu.of - fu.handled} still open on The House.` : " Everything from this morning is done."}` : "";
 
   const rowHtml = (r: ActionRow) => `
     <tr>
@@ -482,16 +503,17 @@ export function renderActionEmail(d: ActionList, todayIso = todayPacific(), opts
   }).join("");
   const html = `
 <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;max-width:560px;margin:0;padding:24px 20px;color:#111;">
-  <div style="font-size:11px;color:#888;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;margin-bottom:6px;">OpsHub &middot; Action list &middot; ${esc(date)}</div>
+  <div style="font-size:11px;color:#888;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;margin-bottom:6px;">OpsHub &middot; Action list${fu ? ` &middot; ${esc(fu.at)} update` : ""} &middot; ${esc(date)}</div>
   ${opts.intro ? `<div style="margin:0 0 24px;padding:14px 16px;border-left:3px solid #111;background:#f6f5f2;border-radius:4px;">
     <div style="font-size:10px;font-weight:800;letter-spacing:0.1em;color:#111;margin-bottom:6px;">NEW &middot; WHAT THIS IS</div>
     ${INTRO.map(p => `<p style="margin:0 0 8px;font-size:13.5px;line-height:1.5;color:#222;">${esc(p)}</p>`).join("")}
   </div>` : ""}
-  <div style="font-size:24px;font-weight:800;margin:0 0 22px;line-height:1.2;">${headline}</div>
+  <div style="font-size:24px;font-weight:800;margin:0 0 ${score ? 6 : 22}px;line-height:1.2;">${headline}</div>
+  ${score ? `<div style="font-size:14px;color:#444;margin:0 0 22px;">${esc(score)} <a href="${APP}/house" style="color:#111;">Open The House &rarr;</a></div>` : ""}
   ${sections}
-  <div style="font-size:12px;color:#999;line-height:1.5;">Weekday mornings at 9: jobs that need something, most urgent first. A job leaves the list once it's handled. Put a job On hold to park it.</div>
+  <div style="font-size:12px;color:#999;line-height:1.5;">${fu ? "Updates at 12, 3 and 6 carry only what's new since the last email. Nothing new, no email." : "Weekday mornings at 9: jobs that need something, most urgent first. A job leaves the list once it's handled. Put a job On hold to park it."}</div>
 </div>`.trim();
-  const text = [...(opts.intro ? [`WHAT THIS IS\n${INTRO.join("\n\n")}`] : []), `${headline} (${date})`, ...SECTIONS.map((title, rank) => {
+  const text = [...(opts.intro ? [`WHAT THIS IS\n${INTRO.join("\n\n")}`] : []), `${headline} (${date})${score ? `\n${score}` : ""}`, ...SECTIONS.map((title, rank) => {
     const mine = rows.filter(r => r.rank === rank);
     const hold = rank === 3 && holdLine ? `\n${holdLine}` : "";
     return mine.length || hold ? `${title.toUpperCase()}\n${mine.map(r => `- ${[r.client, r.jobNumber, r.title].filter(Boolean).join(", ")}\n${r.flags.map(f => `  ${f.tag} (${f.owner}): ${f.line}`).join("\n")}\n  ${r.flags[0].href || r.href}`).join("\n")}${hold}` : "";
