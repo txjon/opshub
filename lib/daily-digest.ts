@@ -274,7 +274,16 @@ const ACTIONS: Record<string, (c: string) => string> = {
 };
 export const actionFor = (r: DigestRow) => (ACTIONS[r.flags[0]?.tag] || (c => `Look at ${whose(c)} job`))(r.client);
 
-export function renderDigest(d: Digest, todayIso = todayPacific()): { subject: string; html: string; text: string } {
+// The first Action list carries this (Jon, Dec 1): what it is and why it
+// matters. The route passes intro until one has been sent (mail_log).
+export const INTRO = [
+  "This is the new Action list. Every weekday at 9am, OpsHub sends one list of what needs doing, most urgent first. Each row says who owns it (Drake, Taylor or Abigail) and has a button straight to where it gets done.",
+  "A row leaves the list when the work is recorded in OpsHub: the PO marked sent, the card total entered, the invoice sent. If you did it but didn't record it, it comes back tomorrow. The list is only as good as what's entered.",
+  "Why it matters: a paid job sat for two months without its PO going out, and invoices have gone out weeks after the client had their goods. Both are money and trust. This catches them the next morning instead of the next month.",
+  "The goal is an empty email. When there's nothing to do, it doesn't send.",
+];
+
+export function renderDigest(d: Digest, todayIso = todayPacific(), opts: { intro?: boolean } = {}): { subject: string; html: string; text: string } {
   const rows = d.rows;
   const holdLine = d.onHold.count ? `${plural(d.onHold.count, "job")} on hold, the oldest for ${plural(d.onHold.oldestDays, "day")}. Cancel the dead ones so they stop counting.` : "";
   const now = rows.filter(r => r.rank === 0).length;
@@ -310,11 +319,15 @@ export function renderDigest(d: Digest, todayIso = todayPacific()): { subject: s
   const html = `
 <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;max-width:560px;margin:0;padding:24px 20px;color:#111;">
   <div style="font-size:11px;color:#888;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;margin-bottom:6px;">OpsHub &middot; Action list &middot; ${esc(date)}</div>
+  ${opts.intro ? `<div style="margin:0 0 24px;padding:14px 16px;border-left:3px solid #111;background:#f6f5f2;border-radius:4px;">
+    <div style="font-size:10px;font-weight:800;letter-spacing:0.1em;color:#111;margin-bottom:6px;">NEW &middot; WHAT THIS IS</div>
+    ${INTRO.map(p => `<p style="margin:0 0 8px;font-size:13.5px;line-height:1.5;color:#222;">${esc(p)}</p>`).join("")}
+  </div>` : ""}
   <div style="font-size:24px;font-weight:800;margin:0 0 22px;line-height:1.2;">${headline}</div>
   ${sections}
   <div style="font-size:12px;color:#999;line-height:1.5;">Weekday mornings at 9: jobs that need something, most urgent first. A job leaves the list once it's handled. Put a job On hold to park it.</div>
 </div>`.trim();
-  const text = [`${headline} (${date})`, ...SECTIONS.map((title, rank) => {
+  const text = [...(opts.intro ? [`WHAT THIS IS\n${INTRO.join("\n\n")}`] : []), `${headline} (${date})`, ...SECTIONS.map((title, rank) => {
     const mine = rows.filter(r => r.rank === rank);
     const hold = rank === 3 && holdLine ? `\n${holdLine}` : "";
     return mine.length || hold ? `${title.toUpperCase()}\n${mine.map(r => `- ${r.client}, ${r.jobNumber}${r.title ? ` ${r.title}` : ""}\n${r.flags.map(f => `  ${f.tag} (${f.owner}): ${f.line}`).join("\n")}\n  ${r.flags[0].href || `${APP}/jobs/${r.jobId}`}`).join("\n")}${hold}` : "";

@@ -25,7 +25,9 @@ export async function GET(req: NextRequest) {
     const summary = { jobs: rows.length, today: rows.filter(r => r.rank === 0).length, rows: rows.map(r => `${r.jobNumber}: ${r.flags.map(f => f.tag).join(", ")}`) };
     if (!rows.length || req.nextUrl.searchParams.get("dry") === "1") return NextResponse.json({ sent: false, ...summary });
     const to = [DEPT.labs];
-    const { subject, html, text } = renderDigest(digest);
+    // the first one explains itself (lib/daily-digest INTRO)
+    const { count: before, error: logErr } = await db.from("mail_log").select("id", { count: "exact", head: true }).eq("kind", "daily_digest");
+    const { subject, html, text } = renderDigest(digest, undefined, { intro: !logErr && !before });
     const { error } = await new Resend(process.env.RESEND_API_KEY!).emails.send({ from: "OpsHub <production@housepartydistro.com>", to, subject, html, text });
     if (error) return NextResponse.json({ sent: false, error: error.message || String(error), ...summary }, { status: 502 });
     await db.from("mail_log").insert({ kind: "daily_digest", to_addrs: to, subject, job_id: null, meta: { jobs: rows.length } } as never);
