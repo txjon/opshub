@@ -345,14 +345,15 @@ ${body}`,
   }
 }
 
-export async function sendInternalMail(e: InternalEvent): Promise<void> {
+// true = the mail went (Resend accepted it)
+export async function sendInternalMail(e: InternalEvent): Promise<boolean> {
   try {
     const { to, subject, text } = build(e);
     const resend = new Resend(process.env.RESEND_API_KEY!);
     // Resend reports a refused send in its result, it doesn't throw: without
     // this check a failed email was logged as sent
     const { error } = await resend.emails.send({ from: "OpsHub <production@housepartydistro.com>", to, subject, text });
-    if (error) { console.error("[internal-mail] not sent:", e.kind, error.message || error); return; }
+    if (error) { console.error("[internal-mail] not sent:", e.kind, error.message || error); return false; }
     // append-only audit (mail_log, mig 144) — nothing in phase/date/wire
     // logic reads this table; a log failure never sinks the send either
     try {
@@ -366,7 +367,9 @@ export async function sendInternalMail(e: InternalEvent): Promise<void> {
         meta: { client: (e as any).client || null, title: (e as any).title || null },
       });
     } catch {}
+    return true;
   } catch {
     // notification failure must never sink the action it announces
+    return false;
   }
 }
