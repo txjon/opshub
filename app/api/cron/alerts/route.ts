@@ -48,11 +48,12 @@ export async function GET(req: NextRequest) {
       if (logErr) throw new Error(logErr.message);
       const pacificDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
       const today = ((sent || []) as any[]).filter(m => Array.isArray(m.meta?.keys) && pacificDay(m.created_at) === todayPacific());
+      // a clean 9am (nothing flagged, no email) still gets updates: with no
+      // earlier send everything is new, and there's no morning score
       const morning = today.find(m => m.kind === "daily_digest");
-      if (!morning) return NextResponse.json({ sent: false, skipped: "no 9am list today to follow up" });
       const seen = new Set<string>(today.flatMap(m => m.meta.keys as string[]));
       digest = onlyNew(full, seen);
-      const nowKeys = new Set(keys), morningKeys = morning.meta.keys as string[];
+      const nowKeys = new Set(keys), morningKeys = (morning?.meta.keys || []) as string[];
       render = { followUp: { at: followUp, since: SINCE[hour], handled: morningKeys.filter(k => !nowKeys.has(k)).length, of: morningKeys.length } };
       kind = "action_followup";
     }

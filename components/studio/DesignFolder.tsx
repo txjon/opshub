@@ -55,6 +55,10 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
   // the folder's address: the card it was opened from, until that card
   // leaves the board (then another card in the folder)
   const [cardId, setCardId] = useState(openedFrom);
+  // read through a ref by load/post: an action that moves the address must
+  // not have its trailing reload ask for the card it just removed
+  const cardRef = useRef(openedFrom);
+  const moveTo = (id: string) => { cardRef.current = id; setCardId(id); };
   const [folder, setFolder] = useState<Folder | null>(null);
   const [picked, setPicked] = useState<string[]>([]);          // working file ids, tap order
   const [busy, setBusy] = useState("");                         // what's happening, in words
@@ -78,7 +82,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
   const api = `/api/studio/line-sheets/${sheetId}`;
 
   const load = async () => {
-    const j = await fetch(`${api}/folder?card=${encodeURIComponent(cardId)}`).then(r => r.json()).catch(() => ({ error: "Couldn't open the folder" }));
+    const j = await fetch(`${api}/folder?card=${encodeURIComponent(cardRef.current)}`).then(r => r.json()).catch(() => ({ error: "Couldn't open the folder" }));
     if (j.error) { setErr(j.error); return; }
     setFolder(j); setTitle(j.design?.title || "");
     setPicked(p => p.filter(id => (j.files as WFile[]).some(f => f.id === id)));
@@ -104,7 +108,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
   const files = folder?.files || [];
   const name = folder?.design?.title || anchor?.name || "Untitled";
   const post = async (body: any) => {
-    const r = await fetch(`${api}/folder`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ card: cardId, ...body }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
+    const r = await fetch(`${api}/folder`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ card: cardRef.current, ...body }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
     if (r.error) throw new Error(r.error);
     return r;
   };
@@ -224,7 +228,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
       // the folder was opened from this card: it moves to another of its cards
       if (card.id === cardId) {
         const next = cards.find(c => c.id !== card.id);
-        if (next) setCardId(next.id);
+        if (next) moveTo(next.id);
         else if (gone) onClose();
       }
     });
