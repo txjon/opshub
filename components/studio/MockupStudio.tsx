@@ -69,6 +69,22 @@ function ColorRow({ value, onChange }: { value: string; onChange: (h: string) =>
   );
 }
 
+function Slider({ label, value, min, max, shown, track, onChange, onReset }: { label: string; value: number; min: number; max: number; shown: string; track?: string; onChange: (v: number) => void; onReset?: () => void }) {
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 4 }}>
+        <span style={{ fontSize: 12, color: C.faint }}>{label}</span>
+        <span style={{ fontFamily: C.mono, fontSize: 12, color: C.dim, fontVariantNumeric: "tabular-nums" }}>{shown}</span>
+        {onReset && <button onClick={onReset} style={{ marginLeft: "auto", background: "none", border: "none", color: C.dim, fontFamily: C.font, fontSize: 11.5, fontWeight: 700, cursor: "pointer", padding: 0 }}>Reset</button>}
+      </div>
+      {/* a guide strip, not a restyled slider: native range thumbs vanish when the track is styled */}
+      {track && <div style={{ height: 4, borderRadius: 999, background: track, margin: "0 2px 2px" }} />}
+      <input type="range" min={min} max={max} value={value} onChange={e => onChange(+e.target.value)} aria-label={label}
+        style={{ width: "100%", accentColor: C.amber, margin: 0 }} />
+    </div>
+  );
+}
+
 type Picked = {
   driveId: string; name: string;
   img: HTMLImageElement; solidBackground: boolean; knockOut: boolean;
@@ -136,7 +152,7 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
       const { canvas, solidBackground } = prepareArt(img, true);
       setArt(a => {
         const prev = a[onto];
-        const layer: ArtLayer = { src: canvas, cx: 0, cy: 0, w: 0, ink: prev?.layer.ink ?? "original", look: "opaque" };
+        const layer: ArtLayer = { src: canvas, cx: 0, cy: 0, w: 0, ink: prev?.layer.ink ?? "original", hue: prev?.layer.hue ?? 0, opacity: prev?.layer.opacity ?? 1, look: "opaque" };
         // a swapped file keeps the spot and width it replaces
         Object.assign(layer, prev ? { cx: prev.layer.cx, w: prev.layer.w, cy: prev.layer.cy - artHeight(prev.layer) / 2 + artHeight({ src: canvas, w: prev.layer.w }) / 2 }
           : place(layer, onto === "front" ? garment.placements.fullFront : garment.placements.fullBack));
@@ -328,6 +344,14 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
               </div>
             </div>
           )}
+          {/* hue turns every color in multi-color art at once; one ink has its own picker */}
+          {cur.layer.ink === "original" && (
+            <Slider label="Hue" value={cur.layer.hue} min={-180} max={180} shown={`${cur.layer.hue > 0 ? "+" : ""}${cur.layer.hue}°`}
+              track="linear-gradient(90deg, #0ff, #00f, #f0f, #f00, #ff0, #0f0, #0ff)"
+              onChange={v => update(() => ({ hue: v }))} onReset={cur.layer.hue ? () => update(() => ({ hue: 0 })) : undefined} />
+          )}
+          <Slider label="Opacity" value={Math.round(cur.layer.opacity * 100)} min={10} max={100} shown={`${Math.round(cur.layer.opacity * 100)}%`}
+            onChange={v => update(() => ({ opacity: v / 100 }))} onReset={cur.layer.opacity < 1 ? () => update(() => ({ opacity: 1 })) : undefined} />
         </div>
       )}
 

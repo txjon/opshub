@@ -23,6 +23,8 @@ export type ArtLayer = {
   src: HTMLCanvasElement;                       // prepared art (prepareArt)
   cx: number; cy: number; w: number;            // template px
   ink: Ink;
+  hue: number;                                  // degrees around the color wheel, 0 = as drawn
+  opacity: number;                              // 0..1, how strongly the print shows
   look: "opaque" | "soft";                      // soft sinks into the fabric (multiply)
 };
 
@@ -129,6 +131,32 @@ function warp(ctx: CanvasRenderingContext2D, view: LoadedView, box: Box, amount:
   ctx.putImageData(out, x0, y0);
 }
 
+// Turns every color in the art around the color wheel together (HSL, so
+// lightness and saturation stay put: a dark red becomes a dark green).
+function rotateHue(ctx: CanvasRenderingContext2D, box: Box, S: number, deg: number) {
+  const x0 = Math.max(0, Math.floor(box.x)), y0 = Math.max(0, Math.floor(box.y));
+  const w = Math.min(S, Math.ceil(box.x + box.w)) - x0, h = Math.min(S, Math.ceil(box.y + box.h)) - y0;
+  if (w <= 0 || h <= 0) return;
+  const id = ctx.getImageData(x0, y0, w, h), p = id.data;
+  const turn = (((deg % 360) + 360) % 360) / 360;
+  const toRgb = (pp: number, q: number, t: number) => {
+    if (t < 0) t += 1; if (t > 1) t -= 1;
+    return t < 1 / 6 ? pp + (q - pp) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? pp + (q - pp) * (2 / 3 - t) * 6 : pp;
+  };
+  for (let i = 0; i < p.length; i += 4) {
+    if (!p[i + 3]) continue;
+    const r = p[i] / 255, g = p[i + 1] / 255, b = p[i + 2] / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (d < 1e-4) continue;                       // greys, black, white: no hue to turn
+    const l = (mx + mn) / 2, sat = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    let hh = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    hh = hh / 6 + turn; if (hh >= 1) hh -= 1;
+    const q = l < 0.5 ? l * (1 + sat) : l + sat - l * sat, pp = 2 * l - q;
+    p[i] = toRgb(pp, q, hh + 1 / 3) * 255; p[i + 1] = toRgb(pp, q, hh) * 255; p[i + 2] = toRgb(pp, q, hh - 1 / 3) * 255;
+  }
+  ctx.putImageData(id, x0, y0);
+}
+
 function artCanvas(view: LoadedView, art: ArtLayer, warpAmount: number) {
   const S = view.spec.size;
   const c = makeCanvas(S, S);
@@ -140,7 +168,7 @@ function artCanvas(view: LoadedView, art: ArtLayer, warpAmount: number) {
     ctx.fillStyle = art.ink;
     ctx.fillRect(0, 0, S, S);
     ctx.globalCompositeOperation = "source-over";
-  }
+  } else if (art.hue) rotateHue(ctx, b, S, art.hue);
   if (warpAmount > 0) warp(ctx, view, b, warpAmount);
   return c;
 }
@@ -154,7 +182,9 @@ export function renderView(view: LoadedView, o: { shirtColor: string; art: ArtLa
   ctx.fillRect(0, 0, S, S);
   if (o.art) {
     ctx.globalCompositeOperation = o.art.look === "soft" ? "multiply" : "source-over";
+    ctx.globalAlpha = o.art.opacity;
     ctx.drawImage(artCanvas(view, o.art, o.warp), 0, 0);
+    ctx.globalAlpha = 1;
   }
   // shading sits over shirt AND art, so the print picks up the wrinkles
   ctx.globalCompositeOperation = "multiply";
