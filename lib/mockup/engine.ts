@@ -1,0 +1,200 @@
+// The mockup engine (Dec 2026, from the ~/mockup-lab sandbox). Pure
+// rendering: a garment template's maps + options in, a canvas out. No UI
+// state lives here. Replaced the old single-template PSD compositor
+// (lib/mockup-client buildMockupClient + the Toolkit mockup card).
+//
+// Per view: shirt color fill → art (optionally one ink, warped by the
+// template's displace map) → shadows (multiply) → highlights (screen) →
+// everything cut to the garment mask once, at the end.
+import type { Box, ViewSpec } from "./templates";
+
+export type LoadedView = {
+  spec: ViewSpec;
+  mask: HTMLImageElement;
+  shadows: HTMLImageElement;
+  highlights: HTMLImageElement;
+  // displace pixels re-centered on the garment's average, so the warp bends
+  // the art without sliding it off where it was placed
+  displace: { data: Uint8ClampedArray; meanR: number; meanG: number } | null;
+};
+
+export type Ink = "original" | string;          // "#rrggbb" = one ink
+export type ArtLayer = {
+  src: HTMLCanvasElement;                       // prepared art (prepareArt)
+  cx: number; cy: number; w: number;            // template px
+  ink: Ink;
+  look: "opaque" | "soft";                      // soft sinks into the fabric (multiply)
+};
+
+function makeCanvas(w: number, h: number) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  return c;
+}
+
+export function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Couldn't load the picture"));
+    img.src = src;
+  });
+}
+
+export async function loadView(spec: ViewSpec): Promise<LoadedView> {
+  const [mask, shadows, highlights, displace] = await Promise.all(
+    ["mask", "shadows", "highlights", "displace"].map(n => loadImage(`${spec.base}/${n}.png`)),
+  );
+  const S = spec.size;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
+  ctx.drawImage(displace, 0, 0);
+  const d = ctx.getImageData(0, 0, S, S).data;
+  ctx.clearRect(0, 0, S, S);
+  ctx.drawImage(mask, 0, 0);
+  const m = ctx.getImageData(0, 0, S, S).data;
+  let sr = 0, sg = 0, n = 0;
+  for (let i = 0; i < d.length; i += 4) if (m[i + 3] > 128) { sr += d[i]; sg += d[i + 1]; n++; }
+  return { spec, mask, shadows, highlights, displace: n ? { data: d, meanR: sr / n, meanG: sg / n } : null };
+}
+
+// Art as picked → a canvas cropped to its visible pixels. `solidBackground`
+// says the file had no transparency (a flat export on white); `knockOut`
+// then turns near-white transparent, so one ink and the shirt color work.
+export function prepareArt(img: HTMLImageElement, knockOut: boolean) {
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
+  ctx.drawImage(img, 0, 0);
+  const id = ctx.getImageData(0, 0, w, h);
+  const p = id.data;
+  let solidBackground = true;
+  for (let i = 3; i < p.length; i += 4) if (p[i] < 250) { solidBackground = false; break; }
+  if (knockOut && solidBackground) {
+    // soft edge: fully clear above 248, ramp down to 225 so anti-aliasing stays smooth
+    for (let i = 0; i < p.length; i += 4) {
+      const lo = Math.min(p[i], p[i + 1], p[i + 2]);
+      if (lo >= 248) p[i + 3] = 0;
+      else if (lo > 225) p[i + 3] = Math.round(p[i + 3] * (248 - lo) / 23);
+    }
+    ctx.putImageData(id, 0, 0);
+  }
+  // crop to what shows, so the art's box is the art
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (p[(y * w + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < 0) return { canvas: c, solidBackground };
+  const out = makeCanvas(x1 - x0 + 1, y1 - y0 + 1);
+  out.getContext("2d")!.drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return { canvas: out, solidBackground };
+}
+
+export const artHeight = (a: { src: HTMLCanvasElement; w: number }) => a.w * a.src.height / a.src.width;
+export function artBox(a: ArtLayer): Box {
+  const h = artHeight(a);
+  return { x: a.cx - a.w / 2, y: a.cy - h / 2, w: a.w, h };
+}
+
+function warp(ctx: CanvasRenderingContext2D, view: LoadedView, box: Box, amount: number) {
+  const S = view.spec.size;
+  const pad = Math.ceil(amount) + 2;
+  const x0 = Math.max(0, Math.floor(box.x) - pad), y0 = Math.max(0, Math.floor(box.y) - pad);
+  const x1 = Math.min(S, Math.ceil(box.x + box.w) + pad), y1 = Math.min(S, Math.ceil(box.y + box.h) + pad);
+  const w = x1 - x0, h = y1 - y0;
+  if (w <= 1 || h <= 1 || !view.displace) return;
+  const src = ctx.getImageData(x0, y0, w, h).data;
+  const out = ctx.createImageData(w, h);
+  const o = out.data;
+  const { data: d, meanR, meanG } = view.displace;
+  const k = amount / 128;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const di = ((y0 + y) * S + (x0 + x)) * 4;
+      const sx = x + (d[di] - meanR) * k, sy = y + (d[di + 1] - meanG) * k;
+      const fx = Math.floor(sx), fy = Math.floor(sy);
+      if (fx < 0 || fy < 0 || fx >= w - 1 || fy >= h - 1) continue;
+      const ax = sx - fx, ay = sy - fy;
+      const i00 = (fy * w + fx) * 4, i10 = i00 + 4, i01 = i00 + w * 4, i11 = i01 + 4;
+      // bilinear, weighted by alpha so edges don't pick up dark fringes
+      const w00 = (1 - ax) * (1 - ay) * src[i00 + 3], w10 = ax * (1 - ay) * src[i10 + 3];
+      const w01 = (1 - ax) * ay * src[i01 + 3], w11 = ax * ay * src[i11 + 3];
+      const a = w00 + w10 + w01 + w11;
+      if (a <= 0) continue;
+      const t = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) o[t + c] = (src[i00 + c] * w00 + src[i10 + c] * w10 + src[i01 + c] * w01 + src[i11 + c] * w11) / a;
+      o[t + 3] = a;
+    }
+  }
+  ctx.putImageData(out, x0, y0);
+}
+
+function artCanvas(view: LoadedView, art: ArtLayer, warpAmount: number) {
+  const S = view.spec.size;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
+  const b = artBox(art);
+  ctx.drawImage(art.src, b.x, b.y, b.w, b.h);
+  if (art.ink !== "original") {
+    ctx.globalCompositeOperation = "source-in";
+    ctx.fillStyle = art.ink;
+    ctx.fillRect(0, 0, S, S);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  if (warpAmount > 0) warp(ctx, view, b, warpAmount);
+  return c;
+}
+
+// One garment view on a transparent canvas.
+export function renderView(view: LoadedView, o: { shirtColor: string; art: ArtLayer | null; warp: number; sheen?: number }) {
+  const S = view.spec.size;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = o.shirtColor;
+  ctx.fillRect(0, 0, S, S);
+  if (o.art) {
+    ctx.globalCompositeOperation = o.art.look === "soft" ? "multiply" : "source-over";
+    ctx.drawImage(artCanvas(view, o.art, o.warp), 0, 0);
+  }
+  // shading sits over shirt AND art, so the print picks up the wrinkles
+  ctx.globalCompositeOperation = "multiply";
+  ctx.drawImage(view.shadows, 0, 0);
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalAlpha = o.sheen ?? view.spec.sheen;
+  ctx.drawImage(view.highlights, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.drawImage(view.mask, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
+  return c;
+}
+
+function fill(ctx: CanvasRenderingContext2D, size: number, bg: string | null) {
+  if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, size, size); }
+}
+
+export function composeSingle(garment: HTMLCanvasElement, bg: string | null) {
+  const c = makeCanvas(garment.width, garment.height);
+  const ctx = c.getContext("2d")!;
+  fill(ctx, c.width, bg);
+  ctx.drawImage(garment, 0, 0);
+  return c;
+}
+
+// The merch-store pair: `lead` lower-left in front, `rear` upper-right behind.
+export function composeStagger(lead: HTMLCanvasElement, rear: HTMLCanvasElement, garment: Box, bg: string | null, scale = 0.7) {
+  const size = lead.width;
+  const c = makeCanvas(size, size);
+  const ctx = c.getContext("2d")!;
+  fill(ctx, size, bg);
+  const w = garment.w * scale, h = garment.h * scale, p = size * 0.045;
+  const draw = (img: HTMLCanvasElement, x: number, y: number) => ctx.drawImage(img, garment.x, garment.y, garment.w, garment.h, x, y, w, h);
+  draw(rear, size - p - w, p);
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.18)";
+  ctx.shadowBlur = size * 0.015;
+  ctx.shadowOffsetY = size * 0.004;
+  draw(lead, p, size - p - h);
+  ctx.restore();
+  return c;
+}

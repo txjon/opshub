@@ -4,9 +4,9 @@ import { T, font, mono } from "@/lib/theme";
 import { createClient } from "@/lib/supabase/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useConfirm } from "@/components/useConfirm";
-import { buildMockupClient, preloadTemplate, extractPrintInfoFromPsd } from "@/lib/mockup-client";
+import { extractPrintInfoFromPsd } from "@/lib/mockup-client";
 import { uploadToDrive, registerFileInDb } from "@/lib/drive-upload-client";
-import { deriveProofSummary, preloadLogo, PROOF_RENDERER_VERSION } from "@/lib/proof-client";
+import { deriveProofSummary, PROOF_RENDERER_VERSION } from "@/lib/proof-client";
 import { computeMockupLayout, MOCKUP_FRAME_ASPECT } from "@/lib/mockup-crop";
 import ProofDocView from "@/components/ProofDocView";
 import { useClientBranding } from "@/lib/branding-client";
@@ -347,8 +347,6 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
   const defaultType = defaultMethod === "Screen Print" ? "Smooth Plastisol Ink" : "";
 
   const branding = useClientBranding();
-  // Ensure tenant logo is loaded for PDF generation
-  useEffect(() => { preloadLogo(branding.slug); }, [branding.slug]);
 
   const [confirm, confirmEl] = useConfirm();
   const [methods, setMethods] = useState([defaultMethod]);

@@ -13,6 +13,8 @@
 // opens the designer request (components/studio/WorkOrderBuilder) on this
 // design, its working files as the references; the board's current mockups
 // join the working files first, so the designer sees what the client saw.
+// Mockup opens components/studio/MockupStudio on the design's pictures; what
+// it saves lands in working files like any upload (Dec 2026).
 import { useEffect, useRef, useState } from "react";
 // @ts-ignore — plain-JS lib, no declarations
 import { uploadToDrive } from "@/lib/drive-upload-client";
@@ -21,6 +23,7 @@ import { useConfirm } from "@/components/useConfirm";
 import { noteIsStale, artLocked } from "@/lib/line-sheets";
 import WorkOrderBuilder from "@/components/studio/WorkOrderBuilder";
 import WorkOrderPanel from "@/components/studio/WorkOrderPanel";
+import { MockupStudio, MOCKUP_OUTPUT, type MockupSource } from "@/components/studio/MockupStudio";
 import { H, fmtDue, ago } from "@/lib/studio-theme";
 import { woState, woWho, woTypeLabel, isOpenWo } from "@/lib/design-work-orders";
 
@@ -61,6 +64,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   const [title, setTitle] = useState("");
   const [request, setRequest] = useState<{ design: string; picks: string[] } | null>(null);  // the designer request: its design and the Drive ids going
   const [notice, setNotice] = useState("");
+  const [mocking, setMocking] = useState(false);                // the quick mockup tool (components/studio/MockupStudio)
   // the design's designer orders (Jon, Nov 29: a folder with an order out
   // shows it, and opens it to edit the brief, reply, accept or pull)
   const [orders, setOrders] = useState<any[]>([]);
@@ -90,11 +94,11 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [cardId]);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy && !bringing && !request && !openWo) onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy && !bringing && !request && !openWo && !mocking) onClose(); };
     window.addEventListener("keydown", esc);
     const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
     return () => { window.removeEventListener("keydown", esc); document.body.style.overflow = prev; };
-  }, [busy, bringing, request, openWo, onClose]);
+  }, [busy, bringing, request, openWo, mocking, onClose]);
 
   const anchor = items.find(i => i.id === cardId);
   const cards = (folder?.cardIds || [cardId]).map(id => items.find(i => i.id === id)).filter((i: any) => i && !i.dropped) as any[];
@@ -133,23 +137,23 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     }).catch(() => {});   // the chain itself never stays broken
   }
 
-  // desktop files → Drive → working files; returns what each can show on the
-  // board (the server's rule: a PSD's flat preview, a flat picture, or null)
+  // one file → Drive → this folder's working files; returns what it can show
+  // on the board (the server's rule: a PSD's flat preview, a flat picture, or null)
+  async function fileOne(f: File): Promise<{ driveId: string; name: string; picture: string | null }> {
+    const up: any = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", itemId: null, clientName: clientName || "Studio", projectTitle: "Studio", itemName: name, onProgress: undefined });
+    const r = await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } });
+    return { driveId: up.fileId, name: f.name, picture: r.picture || null };
+  }
+  // desktop files → working files, one by one, the tally on screen
   async function uploadFiles(list: File[]): Promise<{ driveId: string; name: string; picture: string | null }[]> {
     const out: { driveId: string; name: string; picture: string | null }[] = [];
     for (let i = 0; i < list.length; i++) {
       const f = list[i];
-      // a failure stops this batch: count the rest as done, so the screen's tally stays true
-      const skipRest = () => { tally.current.done += list.length - i; };
       setBusy("Uploading…");
       setUpload({ at: tally.current.done, of: tally.current.total, name: f.name });
-      let up: any;
-      try { up = await uploadToDrive({ blob: f, fileName: f.name, mimeType: f.type || "application/octet-stream", itemId: null, clientName: clientName || "Studio", projectTitle: "Studio", itemName: name, onProgress: undefined }); }
-      catch (e) { skipRest(); throw e; }
-      let r: any;
-      try { r = await post({ addFile: { driveId: up.fileId, name: f.name, mime: f.type || null, size: f.size } }); }
-      catch (e) { skipRest(); throw e; }
-      out.push({ driveId: up.fileId, name: f.name, picture: r.picture || null });
+      // a failure stops this batch: count the rest as done, so the screen's tally stays true
+      try { out.push(await fileOne(f)); }
+      catch (e) { tally.current.done += list.length - i; throw e; }
       tally.current.done++;
       setUpload({ at: tally.current.done, of: tally.current.total, name: f.name });
       await load();   // it shows in working files the moment it lands
@@ -228,6 +232,18 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
     setPicked([]);
     setRequest({ design, picks });
   });
+  // what can go on a mockup: the board's pictures of this design, then the
+  // working files that have one (a PSD's flat preview counts); the tool's own
+  // saves ("<design> mockup front White.png") aren't art
+  const mockupSources: MockupSource[] = (() => {
+    const seen = new Set<string>(), out: MockupSource[] = [];
+    const add = (driveId: string | null | undefined, n: string) => { if (driveId && !seen.has(driveId) && !MOCKUP_OUTPUT.test(n)) { seen.add(driveId); out.push({ driveId, name: n }); } };
+    for (const c of cards) for (const im of c.images || []) add(im.driveId, im.name || `${c.name || "card"}.png`);
+    for (const f of files) add(f.picture, f.picture !== f.driveId ? flatName(f.name) : f.name);
+    return out;
+  })();
+  // a saved mockup lands in working files; the tool stays open for the next colorway
+  const saveMockup = async (file: File) => { await fileOne(file); await load(); await onChanged(); };
   const togglePick = (id: string) => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
 
   // drag plumbing: working files carry their ids; desktop files carry Files
@@ -306,6 +322,7 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
         <div style={{ marginTop: 22 }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
             <span style={label}>Working files</span><span style={sub}>HPD and the designer only. Tap to pick, drag to the board.</span>
+            {!archived && <button onClick={() => setMocking(true)} disabled={!!busy} style={{ marginLeft: "auto", background: "transparent", border: `1px solid ${C.line}`, borderRadius: 999, color: C.text, fontFamily: C.font, fontSize: 11.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", padding: "7px 14px" }}>Mockup</button>}
           </div>
           <input ref={fileIn} type="file" multiple style={{ display: "none" }} onChange={e => {
             const list = Array.from(e.target.files || []); e.target.value = "";
@@ -452,6 +469,8 @@ export function DesignFolder({ sheetId, cardId, items, clientName, archived, num
             </div>
           </div>
         )}
+
+        {mocking && <MockupStudio designName={name} clientName={clientName} sources={mockupSources} onClose={() => setMocking(false)} onSave={saveMockup} />}
 
         {/* bring another card in as a variant of this design (tap again to send it back out) */}
         {bringing && (
