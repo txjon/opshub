@@ -28,7 +28,7 @@ import { H, fmtDue, ago } from "@/lib/studio-theme";
 import { woState, woWho, woTypeLabel, isOpenWo } from "@/lib/design-work-orders";
 
 type WFile = { id: string; name: string; mime: string | null; driveId: string; picture: string | null; who: "hpd" | "designer" | "client"; at: string };
-type Folder = { design: { id: string; title: string | null } | null; files: WFile[]; cardIds: string[] };
+type Folder = { design: { id: string; title: string | null } | null; files: WFile[]; cardIds: string[]; thread?: { id: string; who: string; name: string | null; text: string; at: string }[] };
 // 800 = the board's own size, so a card's picture comes from the browser's cache
 const thumb = (id: string, size = 800) => `/api/files/thumbnail?id=${encodeURIComponent(id)}&thumb=1&size=${size}`;
 // A thumbnail that loads at once (no lazy load inside the sliding panel) and
@@ -90,6 +90,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
   const [orders, setOrders] = useState<any[]>([]);
   const [openWo, setOpenWo] = useState<string | null>(null);
   const [showPulled, setShowPulled] = useState(false);
+  const [showThread, setShowThread] = useState(false);      // the old Studio conversation, folded
   const woDirty = useRef(false);
   // an upload owns the screen, centred, like dropping on the board does
   const [upload, setUpload] = useState<{ at: number; of: number; name: string } | null>(null);
@@ -491,6 +492,30 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
             </div>
           );
         })()}
+
+        {/* THE OLD CONVERSATION: the Studio thread this design carried when the
+            client moved to the Planner. HPD's only; the client no longer sees it. */}
+        {(folder?.thread || []).length > 0 && (
+          <div style={{ marginTop: 22 }}>
+            <button onClick={() => setShowThread(v => !v)} aria-expanded={showThread}
+              style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: C.text, fontFamily: C.font, display: "flex", alignItems: "baseline", gap: 10 }}>
+              <span style={label}>Conversation from the old Studio</span>
+              <span style={{ ...sub }}>{folder!.thread!.length} message{folder!.thread!.length === 1 ? "" : "s"} · {showThread ? "hide" : "show"}</span>
+            </button>
+            {showThread && (
+              <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8, maxHeight: 420, overflowY: "auto", padding: 12, borderRadius: 12, background: C.bg, border: `1px solid ${C.line2}` }}>
+                {folder!.thread!.map(m => (
+                  <div key={m.id} style={{ borderLeft: `3px solid ${m.who === "client" ? C.amber : C.line}`, padding: "4px 10px" }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: m.who === "client" ? C.amber : C.dim }}>
+                      {m.who === "client" ? clientName : m.who === "designer" ? "Designer" : "HPD"}{m.name ? ` · ${m.name}` : ""} <span style={{ color: C.faint, fontWeight: 600 }}>{ago(m.at)}</span>
+                    </div>
+                    <div style={{ fontSize: 13, lineHeight: 1.45, color: C.text, whiteSpace: "pre-wrap", marginTop: 2 }}>{m.text}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {!archived && (() => {
           // an order already out: the folder leads with it, a new one is the second move
