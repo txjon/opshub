@@ -1,10 +1,10 @@
 // PAID BUT NO POs (Dec 1 2026). HPD-2610-004 was paid Oct 5 and sat until
 // Dec 1 with its PO unsent: the one-time "PAID" email didn't exist yet, and
 // nothing else ever raised it. A one-shot email can be missed; this can't.
-// Every morning (api/cron/paid-no-pos) production gets ONE email listing every
-// job that's been paid for more than GRACE_DAYS with POs still to send (the
-// same rule as the PAID email: lib/payment-notify posOutstanding). A job
-// stays on it every day until its POs are out. Nothing waiting, no email.
+// Every morning the daily digest (lib/daily-digest) leads with every job
+// that's been paid for more than GRACE_DAYS with POs still to send (the same
+// rule as the PAID email: lib/payment-notify posOutstanding). A job stays on
+// it every day until its POs are out.
 import { allRows, allRowsIn } from "@/lib/all-rows";
 import { posOutstanding } from "@/lib/payment-notify";
 import { todayPacific } from "@/lib/dates";
