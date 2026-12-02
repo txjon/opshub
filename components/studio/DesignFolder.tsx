@@ -430,7 +430,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
               const face = c.images?.[0]?.driveId;
               return (
                 <div key={c.id} {...zone(`card:${c.id}`, archived ? null : ids => swap(c, ids[0]), archived ? null : l => dropOnCard(c, l))}
-                  draggable={!archived} onDragStart={e => { e.dataTransfer.setData(CARD, c.id); e.dataTransfer.effectAllowed = "move"; }}
+                  draggable={!archived && naming?.id !== c.id} onDragStart={e => { e.dataTransfer.setData(CARD, c.id); e.dataTransfer.effectAllowed = "move"; }}
                   onClick={() => { if (picked.length === 1 && !archived) swap(c, picked[0]); else if (picked.length > 1) setErr("Pick one file to swap a card's mockup"); }}
                   style={{ position: "relative", minWidth: 0, background: C.panel, borderRadius: 12, overflow: "hidden", border: `2px solid ${over === `card:${c.id}` ? C.amber : C.line2}`, cursor: picked.length === 1 ? "copy" : "default" }}>
                   <div style={{ aspectRatio: "1", background: "#fff" }}>{face && <Thumb id={face} fit="contain" />}</div>
@@ -439,8 +439,9 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
                     {numberOf(c) && <div style={{ fontFamily: C.mono, fontSize: 10.5, color: C.faint }}>#{numberOf(c)}</div>}
                     {naming?.id === c.id ? (
                       <input autoFocus value={naming?.v || ""} onClick={e => e.stopPropagation()} onChange={e => setNaming({ id: c.id, v: e.target.value })} aria-label="Card name"
-                        onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setNaming(null); }}
-                        onBlur={() => { const v = (naming?.v || "").trim(); setNaming(null); if (v && v !== (c.name || "")) run("Renaming…", async () => { await patchItem({ id: c.id, name: v }); }); }}
+                        onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { e.currentTarget.dataset.cancel = "1"; setNaming(null); } }}
+                        // Escape cancels: flag it so the blur that follows doesn't save
+                        onBlur={e => { if (e.currentTarget.dataset.cancel) return; const v = (naming?.v || "").trim(); setNaming(null); if (v && v !== (c.name || "")) run("Renaming…", async () => { await patchItem({ id: c.id, name: v }); }); }}
                         style={{ width: "100%", boxSizing: "border-box", fontSize: 12.5, fontWeight: 800, padding: "2px 4px", borderRadius: 6, border: `1px solid ${C.line}`, background: C.bg, color: C.text, fontFamily: C.font, outline: "none" }} />
                     ) : (
                       <div title={archived ? (c.name || undefined) : "Click to rename"} onClick={e => { if (archived) return; e.stopPropagation(); setNaming({ id: c.id, v: c.name || "" }); }}
