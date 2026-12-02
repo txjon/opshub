@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { logCardCharge } from "@/lib/card-charge";
+import { logCardCharge, cardChargeBlocked, ONLINE_NOTE as NOTE } from "@/lib/card-charge";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +13,6 @@ export const dynamic = "force-dynamic";
 // AP-scoped, so this runs as the server for anyone who can see the job.
 // GET  → { online: string[] (vendor keys that order online), logged: { [vendor]: { amount, ref } } }
 // POST { vendor, amount, ref? } → logs (or corrects) this job's charge for that vendor
-const NOTE = "Ordered online (card at checkout)";
 const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 const key = (v: string) => String(v || "").toUpperCase().trim();
 
@@ -65,11 +64,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   // one charge per job and vendor: a second entry corrects the first
   const { data: had } = await db.from("cost_entries").select("id").eq("job_id", params.id).eq("vendor_id", a.id).eq("notes", NOTE).limit(1).maybeSingle();
   if (had) {
+    // a correction: still refused if Billing logged its own charge meanwhile
+    const blocked = await cardChargeBlocked(db, params.id, a.id, true);
+    if (blocked) return NextResponse.json({ error: blocked }, { status: 409 });
     const { error } = await db.from("cost_entries").update({ amount, vendor_invoice_number: ref, expected_amount: expected } as never).eq("id", (had as any).id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   } else {
     const { error } = await logCardCharge(db, { jobId: params.id, apVendorId: a.id, vendorName: a.name, amount, ref, poRef: job.job_number, expected, note: NOTE });
-    if (error) return NextResponse.json({ error }, { status: 500 });
+    if (error) return NextResponse.json({ error }, { status: /already logged/.test(error) ? 409 : 500 });
   }
   return NextResponse.json({ ok: true, amount, ref, expected });
 }
