@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// THE DAILY DIGEST (lib/daily-digest): one email to production, 9am Pacific
+// THE ACTION LIST (lib/daily-digest): one email to production, 9am Pacific
 // Monday to Friday (Jon, Dec 1). Vercel crons run in UTC, so it's scheduled
 // at both 16:00 and 17:00 UTC and only the run that lands at 9am Pacific
 // sends (daylight saving moves which one). Nothing to flag, no email.
@@ -20,17 +20,18 @@ export async function GET(req: NextRequest) {
   if (hour !== 9 && req.nextUrl.searchParams.get("dry") !== "1") return NextResponse.json({ sent: false, skipped: `${hour}:00 Pacific, sends at 9` });
   try {
     // a failed read throws (lib/all-rows): never "nothing to flag"
-    const rows = await collectDigest(db);
+    const digest = await collectDigest(db);
+    const rows = digest.rows;
     const summary = { jobs: rows.length, today: rows.filter(r => r.rank === 0).length, rows: rows.map(r => `${r.jobNumber}: ${r.flags.map(f => f.tag).join(", ")}`) };
     if (!rows.length || req.nextUrl.searchParams.get("dry") === "1") return NextResponse.json({ sent: false, ...summary });
     const to = [DEPT.labs];
-    const { subject, html, text } = renderDigest(rows);
+    const { subject, html, text } = renderDigest(digest);
     const { error } = await new Resend(process.env.RESEND_API_KEY!).emails.send({ from: "OpsHub <production@housepartydistro.com>", to, subject, html, text });
     if (error) return NextResponse.json({ sent: false, error: error.message || String(error), ...summary }, { status: 502 });
     await db.from("mail_log").insert({ kind: "daily_digest", to_addrs: to, subject, job_id: null, meta: { jobs: rows.length } } as never);
     return NextResponse.json({ sent: true, to, ...summary });
   } catch (e: any) {
-    console.error("[daily digest]", e?.message || e);
+    console.error("[action list]", e?.message || e);
     return NextResponse.json({ error: e?.message || "Digest failed" }, { status: 500 });
   }
 }
