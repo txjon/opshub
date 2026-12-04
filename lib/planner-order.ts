@@ -192,7 +192,7 @@ export async function createPlannerOrder(db: any, sheetId: string, picks: OrderP
   }
 
   try {
-    await logJobActivityServer(jobId, `Job created from the Planner "${s.title}": ${names.join(", ")}.${trashed ? ` ${trashed} leftover working file${trashed === 1 ? "" : "s"} trashed.` : ""}`);
+    await logJobActivityServer(jobId, `Job created from ${s.clients?.name ? `${s.clients.name}'s ` : "the "}Planner: ${names.join(", ")}.${trashed ? ` ${trashed} leftover working file${trashed === 1 ? "" : "s"} trashed.` : ""}`);
   } catch {}
   return { jobId, jobNumber, items: made, trashed, warnings };
 }
