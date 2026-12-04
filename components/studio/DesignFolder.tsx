@@ -96,6 +96,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
   // an upload owns the screen, centred, like dropping on the board does
   const [upload, setUpload] = useState<{ at: number; of: number; name: string } | null>(null);
   const [confirm, confirmEl] = useConfirm();
+  const [gone, setGone] = useState<string[]>([]);   // working files deleted on screen, the server catching up
   const fileIn = useRef<HTMLInputElement | null>(null);
   const fileTarget = useRef<string | null>(null);               // null = working files, else a card to swap
   const api = `/api/studio/line-sheets/${sheetId}`;
@@ -124,7 +125,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
 
   const anchor = items.find(i => i.id === cardId);
   const cards = (folder?.cardIds || [cardId]).map(id => items.find(i => i.id === id)).filter((i: any) => i && !i.dropped) as any[];
-  const files = folder?.files || [];
+  const files = (folder?.files || []).filter(f => !gone.includes(f.id));
   const name = folder?.design?.title || anchor?.name || "Untitled";
   const post = async (body: any) => {
     const r = await fetch(`${api}/folder`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ card: cardRef.current, ...body }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
@@ -259,9 +260,25 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
     if (card.added_in != null) takeOff(card);
     else takeOff(card, { asked: true });
   };
+  // DELETE IS INSTANT (Jon, Dec 3: lag + a second × did nothing). The tile
+  // leaves on confirm; deletes queue behind each other on their own chain
+  // (never refused, never blocking the folder) and the folder reloads once
+  // the last one lands. The board doesn't reload: a working file's delete
+  // never changes it. A delete that fails puts its tile back, with the error.
+  const delChain = useRef<Promise<void>>(Promise.resolve());
+  const delPending = useRef(0);
   const removeFile = async (f: WFile) => {
     if (!await confirm({ title: `Delete ${f.name}?`, message: `It goes to Drive's trash (recoverable for 30 days). ${clientName}'s board doesn't change: a card showing this picture keeps it.`, confirmLabel: "Delete", confirmColor: C.red })) return;
-    run("Deleting…", async () => { await post({ removeFile: f.id }); });
+    setGone(g => [...g, f.id]);
+    setPicked(p => p.filter(id => id !== f.id));
+    delPending.current++;
+    delChain.current = delChain.current.then(async () => {
+      try { await post({ removeFile: f.id }); }
+      catch (e: any) { setGone(g => g.filter(id => id !== f.id)); setErr(`${f.name}: ${e?.message || "didn't delete"}`); }
+      finally {
+        if (--delPending.current === 0) { await load(); setGone([]); }
+      }
+    }).catch(() => {});
   };
   const saveTitle = () => { const t = title.trim(); if (t && t !== name) run("Saving…", async () => { await post({ title: t }); }); else setTitle(folder?.design?.title || ""); };
   // The designer request (Jon, Nov 29): the working files you picked go,
