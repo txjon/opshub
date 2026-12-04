@@ -6,8 +6,8 @@
 // standalone product can go now while a pre-order is still being planned.
 //
 // - The card records the job it went on (line_sheet_items.order_job_id,
-//   mig 228). That is the one link. An ordered card is locked; a card whose
-//   job is deleted is free again.
+//   mig 228). That is the one link. Ordering takes the card off the board;
+//   its job is where it lives now.
 // - The product name renames the card and every picked file, in Drive too:
 //   "<Name> - Mockup.png", "<Name> - Art.pdf" (then "Art 2", …).
 // - The card's picture goes on as the item's mockup. Other picked files go on
@@ -118,10 +118,14 @@ export async function createPlannerOrder(db: any, sheetId: string, picks: OrderP
 
   // Claim the cards. Two presses at once: only one job gets each card; the
   // loser undoes its claim and its empty job.
-  const { data: claimed } = await db.from("line_sheet_items").update({ order_job_id: jobId } as never)
+  // Ordered = off the board (Jon, Dec 3: "the intake made it a product that
+  // no longer needs to be on this board"). It lives on the job now, and in the
+  // client's catalog once it runs (lib/run-gate). The board's off-the-board
+  // list links it to its order.
+  const { data: claimed } = await db.from("line_sheet_items").update({ order_job_id: jobId, dropped: true } as never)
     .in("id", picks.map(p => p.id)).is("order_job_id", null).select("id");
   if (((claimed || []) as any[]).length !== picks.length) {
-    await db.from("line_sheet_items").update({ order_job_id: null } as never).eq("order_job_id", jobId);
+    await db.from("line_sheet_items").update({ order_job_id: null, dropped: false } as never).eq("order_job_id", jobId);
     await db.from("jobs").delete().eq("id", jobId);
     return { error: "Someone just ordered one of these cards. Reload the board.", status: 409 };
   }

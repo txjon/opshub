@@ -211,7 +211,9 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
   if (!data) return <div style={{ padding: 40, color: "rgba(255,255,255,.4)", background: H.ink, minHeight: "100vh", fontFamily: H.font }}>Opening the sheet…</div>;
   const { sheet, versions } = data;
   const items: any[] = data.items.filter((i: any) => !i.dropped).sort((a: any, b: any) => ((a.sort || 0) - (b.sort || 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));   // id tie-break = lib/line-sheets sortItems
-  const dropped: any[] = data.items.filter((i: any) => i.dropped);
+  // off the board: ordered cards (they live on their job now) and plain drops (↩ restores)
+  const ordered: any[] = data.items.filter((i: any) => i.dropped && i.order_job_id);
+  const dropped: any[] = data.items.filter((i: any) => i.dropped && !i.order_job_id);
   // The verdicts get their own groups, here AND in the hub (mig 215). An
   // item keeps its place in the one list, so ↩ puts it straight back in
   // Concepts where it was. Every group is a drag list (arranged inside).
@@ -610,6 +612,12 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
             </div>}
       </section>
 
+      {ordered.length > 0 && (
+        <div style={{ borderTop: `1px solid ${H.line2}`, paddingTop: 12, marginBottom: dropped.length ? 10 : 0 }}>
+          <span style={tag(H.faint, 9)}>→ {ordered.length} ordered · </span>
+          {ordered.map((it: any) => <a key={it.id} href={`/jobs/${it.order_job_id}`} title="It lives on its order now" style={{ color: H.blue, fontSize: 11, fontFamily: H.font, textDecoration: "none", padding: "0 6px", whiteSpace: "nowrap" }}>{it.name || "untitled"} <span style={{ fontFamily: H.mono }}>{orderOf(it)}</span></a>)}
+        </div>
+      )}
       {dropped.length > 0 && (
         <div style={{ borderTop: `1px solid ${H.line2}`, paddingTop: 12 }}>
           <span style={tag(H.faint, 9)}>✕ {dropped.length} dropped · </span>
