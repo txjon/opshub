@@ -33,9 +33,10 @@ type Folder = { design: { id: string; title: string | null } | null; files: WFil
 const thumb = (id: string, size = 800) => `/api/files/thumbnail?id=${encodeURIComponent(id)}&thumb=1&size=${size}`;
 // A thumbnail that loads at once (no lazy load inside the sliding panel) and
 // tries once more if Drive was slow; after that it says so, never a blank tile.
-function Thumb({ id, fit, size }: { id: string; fit: "cover" | "contain"; size?: number }) {
+function Thumb({ id, fit, size, fallback }: { id: string; fit: "cover" | "contain"; size?: number; fallback?: React.ReactNode }) {
   const [tries, setTries] = useState(0);
   useEffect(() => { setTries(0); }, [id]);   // a swapped picture gets fresh tries
+  if (tries > 1 && fallback) return <>{fallback}</>;
   if (tries > 1) return <span style={{ display: "grid", placeItems: "center", width: "100%", height: "100%", fontSize: 10.5, color: "#888", fontFamily: C.font }}>No preview</span>;
   return <img key={tries} src={thumb(id, size) + (tries ? "&retry=1" : "")} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setTries(t => t + 1)}
     style={{ width: "100%", height: "100%", objectFit: fit, display: "block" }} />;
@@ -394,9 +395,11 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
                   <button draggable={!archived} onDragStart={e => { const ids = on ? picked : [f.id]; if (!on) setPicked([f.id]); e.dataTransfer.setData(WORK, ids.join(",")); e.dataTransfer.effectAllowed = "copy"; }}
                     onClick={() => togglePick(f.id)} aria-pressed={on} title={f.name}
                     style={{ position: "relative", display: "block", width: "100%", aspectRatio: "1", padding: 0, borderRadius: 10, overflow: "hidden", cursor: "grab", background: "#f3f2ee", border: `2.5px solid ${on ? C.amber : "transparent"}` }}>
-                    {f.picture
-                      ? <Thumb id={f.picture} fit="cover" />
-                      : <span style={{ fontFamily: C.mono, fontSize: 14, fontWeight: 700, color: "#555" }}>{ext(f.name)}</span>}
+                    {/* no picture of its own (PDF, AI, EPS): Drive's own preview of the
+                        file if it has one, else the file type. Display only: the file
+                        still has no picture for the board. */}
+                    <Thumb id={f.picture || f.driveId} fit={f.picture ? "cover" : "contain"}
+                      fallback={f.picture ? undefined : <span style={{ display: "grid", placeItems: "center", width: "100%", height: "100%", fontFamily: C.mono, fontSize: 14, fontWeight: 700, color: "#555" }}>{ext(f.name)}</span>} />
                     {on && <span style={{ position: "absolute", top: 6, left: 6, width: 22, height: 22, borderRadius: 999, background: C.amber, color: C.bg, fontSize: 13, fontWeight: 900, display: "grid", placeItems: "center" }}>✓</span>}
                     <span style={{ position: "absolute", left: 0, right: 0, bottom: 0, background: "rgba(10,10,10,.82)", color: "#fff", fontSize: 9.5, fontWeight: 700, padding: "3px 6px", textAlign: "left", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{WHO[f.who]} · {f.name}</span>
                   </button>
