@@ -30,7 +30,8 @@ async function loadFull(db: any, id: string) {
   const { data: sheet } = await db.from("line_sheets").select("*, clients(id, name, portal_token)").eq("id", id).maybeSingle();
   if (!sheet) return null;
   const [{ data: items }, { data: versions }] = await Promise.all([
-    db.from("line_sheet_items").select("*").eq("sheet_id", id).order("sort"),
+    // order_job: the job an ordered card went on (mig 228), for its label and art lock
+    db.from("line_sheet_items").select("*, order_job:jobs!line_sheet_items_order_job_id_fkey(job_number)").eq("sheet_id", id).order("sort"),
     db.from("line_sheet_versions").select("id, n, note, published_at, published_by").eq("sheet_id", id).order("n"),
   ]);
   return { sheet, items: items || [], versions: versions || [] };

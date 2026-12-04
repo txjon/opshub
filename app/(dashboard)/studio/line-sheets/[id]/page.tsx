@@ -13,6 +13,7 @@ import { LineSheetView, LS, type ViewItem, type SaveBody, type ViewRelease } fro
 import { VerdictRow } from "@/components/LineSheetVerdicts";
 import { StudioImportPicker } from "@/components/StudioImportPicker";
 import { DesignFolder } from "@/components/studio/DesignFolder";
+import { PlannerOrderDialog } from "@/components/studio/PlannerOrderDialog";
 
 // THE LINE SHEET BUILDER (mig 190, selection-first rework Oct 1; one list of
 // concepts + verdicts Nov 26 2026). Everything lands in Concepts; the
@@ -56,9 +57,8 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 6 } }),
   );
-  // Line sheet → order (api/.../order): the sheet's job, the Good to go items
-  // not on it yet, and the ids that are.
-  const [order, setOrder] = useState<{ job: { id: string; job_number: string } | null; pending: number; ordered: string[] } | null>(null);
+  // Create order for selected (lib/planner-order): the cards the order screen opened on
+  const [ordering, setOrdering] = useState<string[] | null>(null);
   // The door to a release (mig 217): the client's open releases and which
   // board cards each already holds.
   const [rels, setRels] = useState<ViewRelease[]>([]);   // the client's open releases: chips, Add to release, Schedule
@@ -106,8 +106,6 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
     window.addEventListener("scroll", place, true); window.addEventListener("resize", place);
     return () => { cancelAnimationFrame(raf); window.removeEventListener("scroll", place, true); window.removeEventListener("resize", place); };
   }, [selected, data, relPick, changeNote]);
-  const loadOrder = () => fetch(`/api/studio/line-sheets/${params.id}/order`).then(r => r.json()).then(j => { if (!j.error) setOrder(j); }).catch(() => {});
-  useEffect(() => { loadOrder(); /* eslint-disable-next-line */ }, [params.id, data?.items]);
   const fileIn = useRef<HTMLInputElement | null>(null);
   // Replace (Nov 25): swap one mockup on an item in place
   const replaceIn = useRef<HTMLInputElement | null>(null);
@@ -224,7 +222,8 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
   const concepts = items.filter(i => !i.client_verdict);
   const goN = goodToGo.length;
   const goLiveN = goodToGo.filter(i => i.added_in != null).length;   // what the ZIP holds: published art only
-  const ordered = new Set(order?.ordered || []);
+  // the job a card went on (mig 228; the sheet GET embeds its number)
+  const orderOf = (it: any): string | null => it?.order_job_id ? it.order_job?.job_number || "an order" : null;
   // Organizing is live in their hub; only never-published uploads wait (Oct 1 2026).
   const unpublished = items.filter(i => !i.dropped && i.added_in == null).length;
   // live pieces whose art was replaced: the client sees the old picture until a publish
@@ -259,23 +258,9 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
       window.location.href = "/studio/line-sheets";
     } finally { setBusy(false); }
   }
-  async function makeOrder() {
-    if (!order) return;
-    const job = order.job;
-    const ok = await confirm(job
-      ? { title: `Add ${order.pending} to ${job.job_number}?`, message: `The ${order.pending} new Good to go item${order.pending === 1 ? "" : "s"} go onto ${job.job_number} with their mockups.`, confirmLabel: "Add to order", confirmColor: T.accent }
-      : { title: `Create an order from ${order.pending} Good to go item${order.pending === 1 ? "" : "s"}?`, message: "One intake order for this client, an item per As is with its mockup. Changes asked wait until they're As is. Quantities, blanks, pricing and proofs come next, on the order.", confirmLabel: "Create order", confirmColor: T.accent });
-    if (!ok) return;
-    setBusy(true); setErr("");
-    try {
-      const r = await fetch(`/api/studio/line-sheets/${params.id}/order`, { method: "POST" }).then(x => x.json()).catch(() => ({ error: "Couldn't create the order" }));
-      if (r.error) { setErr(r.error); await loadOrder(); return; }
-      window.location.href = `/jobs/${r.jobId}`;
-    } finally { setBusy(false); }
-  }
   function startReplace(it: any, at: number) {
     setPickSide(null);
-    const locked = artLocked(it, ordered.has(it.id) ? order?.job?.job_number || "the order" : null); if (locked) { setErr(locked); return; }
+    const locked = artLocked(it, orderOf(it)); if (locked) { setErr(locked); return; }
     replaceTarget.current = { id: it.id, at };
     replaceIn.current?.click();
   }
@@ -431,7 +416,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
       {/* ▤ its folder: working files, variants, swaps */}
       <button {...stop} onClick={e => { e.stopPropagation(); setFolderFor(it.id); }} title="Open its folder" aria-label="Open its folder" className="lsx-tool" style={{ ...tool, right: 72, fontSize: 12 }}>▤</button>
       {/* ↻ Replace: swap the mockup in place (a front/back pair asks which) */}
-      {!sheet.archived_at && <button {...stop} onClick={e => { e.stopPropagation(); const locked = artLocked(it, ordered.has(it.id) ? order?.job?.job_number || "the order" : null); if (locked) { setErr(locked); return; } if (imgs.length === 1) startReplace(it, 0); else setPickSide(pickSide === it.id ? null : it.id); }}
+      {!sheet.archived_at && <button {...stop} onClick={e => { e.stopPropagation(); const locked = artLocked(it, orderOf(it)); if (locked) { setErr(locked); return; } if (imgs.length === 1) startReplace(it, 0); else setPickSide(pickSide === it.id ? null : it.id); }}
         disabled={replacing.includes(it.id)} title={imgs.length === 1 ? "Replace this mockup" : "Replace one of these mockups"} aria-label="Replace mockup"
         className={replacing.includes(it.id) ? undefined : "lsx-tool"} style={{ ...tool, right: 40 }}>{replacing.includes(it.id) ? "…" : "↻"}</button>}
       {/* this item's file(s), named by the item (one = the file, more = a ZIP) */}
@@ -524,7 +509,6 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
           <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
             <span style={tag(H.faint, 10)}>Planner</span>
             {!sheet.archived_at && sheet.current_version > 0 && sheet.clients?.portal_token && <CopyLink url={`${window.location.origin}/portal/client/${sheet.clients.portal_token}/line-sheet`} />}
-            {order?.job && <a href={`/jobs/${order.job.id}`} style={{ fontSize: 10.5, fontFamily: H.mono, color: H.dim, textDecoration: "none", borderBottom: "1px dotted rgba(255,255,255,.3)" }}>Order {order.job.job_number} →</a>}
           </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 5, marginLeft: "auto" }}>
@@ -542,7 +526,9 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
                   {!sheet.archived_at && <button role="menuitem" onClick={() => fileIn.current?.click()} style={menuItem}>+ Add mockups</button>}
                   {!sheet.archived_at && <button role="menuitem" onClick={() => setFromStudio(true)} title="Every file in this client's Studio: keep it, put it on the board, or trash it" style={menuItem}>Studio clean-up</button>}
                   {goN > 0 && <button role="menuitem" onClick={() => setSelected(goodToGo.map(i => i.id))} title="Select every Good to go item (then download, pair…)" style={menuItem}>Select Good to go ({goN})</button>}
-                  {!sheet.archived_at && order && order.pending > 0 && <button role="menuitem" disabled={busy} onClick={makeOrder} title="Turn the Good to go items into an order" style={menuItem}>{order.job ? `Add ${order.pending} Good to go to ${order.job.job_number}` : `Create order (${order.pending} Good to go)`}</button>}
+                  {!sheet.archived_at && (selected.length
+                    ? <button role="menuitem" disabled={busy} onClick={() => setOrdering([...selected])} title="Name each product, pick its production files, make a new order" style={menuItem}>Create order for selected ({selected.length})</button>
+                    : <span role="menuitem" aria-disabled title="Select the cards to order first" style={{ ...menuItem, color: H.faint, cursor: "default" }}>Create order for selected (select cards first)</span>)}
                   {goLiveN > 0 && <a role="menuitem" href={`/api/studio/line-sheets/${params.id}/download?pick=approved`} download title="Every Good to go mockup the client has seen, full res, in one ZIP" style={menuItem}>↓ Download Good to go ({goLiveN})</a>}
                   {items.length > 0 && <a role="menuitem" href={`/api/studio/line-sheets/${params.id}/download?pick=all`} download title="Every mockup on the sheet, full res, in one ZIP" style={menuItem}>↓ Download all</a>}
                   <div style={{ height: 1, background: H.line2, margin: "5px 6px" }} />
@@ -572,7 +558,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         onRename: (v, name) => { const it = raw.get(v.id); if (it && name !== (it.name || "")) patchItem({ id: v.id, name }).then(load); },
         footnote: v => {
           const inRels = rels.filter(r => r.cardIds.includes(v.id)).map(r => r.title);
-          const onOrder = ordered.has(v.id) && order?.job ? order.job.job_number : null;
+          const onOrder = orderOf(raw.get(v.id));
           // shared from their hub (Share something), not HPD's art
           const shared = (raw.get(v.id)?.images || []).some((im: any) => im.fromClient);
           // a variant: how many cards share its folder
@@ -695,6 +681,9 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
           </div>
         );
       })()}
+
+      {ordering && <PlannerOrderDialog sheetId={params.id} cardIds={ordering} clientName={sheet.clients?.name || "Planner"}
+        onClose={() => setOrdering(null)} onDone={() => { setSelected([]); load(); }} />}
 
       {publishOpen && (
         <div onClick={e => { if (e.target === e.currentTarget) setPublishOpen(false); }} style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>

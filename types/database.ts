@@ -3541,6 +3541,7 @@ export type Database = {
           client_verdict_version: number | null;
           client_verdict_by: string | null;
           brief_id: string | null;
+          order_job_id: string | null;
         };
         Insert: {
           id?: string;
@@ -3562,6 +3563,7 @@ export type Database = {
           client_verdict_version?: number | null;
           client_verdict_by?: string | null;
           brief_id?: string | null;
+          order_job_id?: string | null;
         };
         Update: {
           id?: string;
@@ -3583,10 +3585,12 @@ export type Database = {
           client_verdict_version?: number | null;
           client_verdict_by?: string | null;
           brief_id?: string | null;
+          order_job_id?: string | null;
         };
         Relationships: [
           { foreignKeyName: "line_sheet_items_sheet_id_fkey"; columns: ["sheet_id"]; isOneToOne: false; referencedRelation: "line_sheets"; referencedColumns: ["id"] },
-          { foreignKeyName: "line_sheet_items_brief_id_fkey"; columns: ["brief_id"]; isOneToOne: false; referencedRelation: "art_briefs"; referencedColumns: ["id"] }
+          { foreignKeyName: "line_sheet_items_brief_id_fkey"; columns: ["brief_id"]; isOneToOne: false; referencedRelation: "art_briefs"; referencedColumns: ["id"] },
+          { foreignKeyName: "line_sheet_items_order_job_id_fkey"; columns: ["order_job_id"]; isOneToOne: false; referencedRelation: "jobs"; referencedColumns: ["id"] }
         ];
       };
       line_sheet_versions: {

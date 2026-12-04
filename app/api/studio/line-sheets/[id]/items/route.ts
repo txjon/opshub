@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, artLocked, sheetOrder } from "@/lib/line-sheets";
+import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, artLocked } from "@/lib/line-sheets";
+import { orderNumbers } from "@/lib/planner-order";
 import { cardsIn, folderHolds, foldFolder, dropEmptyFolder } from "@/lib/planner-folders";
 
 export const runtime = "nodejs";
@@ -66,12 +67,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   // of vanishing until the next publish. Plain uploads stay drafts (added_in null).
   let from: any = null;
   if (b.splitFrom) {
-    const { data } = await db.from("line_sheet_items").select("id, added_in, sort, images, brief_id, item_no").eq("id", b.splitFrom).eq("sheet_id", params.id).maybeSingle();
+    const { data } = await db.from("line_sheet_items").select("id, added_in, sort, images, brief_id, item_no, order_job_id").eq("id", b.splitFrom).eq("sheet_id", params.id).maybeSingle();
     if (!data) return NextResponse.json({ error: "Card not found" }, { status: 404 });
     from = data;
     // an ordered card stays whole: the order makes it as it was ordered
-    const order = await sheetOrder(db, params.id);
-    if (order && ((order.type_meta?.line_sheet_item_ids || []) as string[]).includes(from.id)) return NextResponse.json({ error: artLocked(from, order.job_number || "the order") }, { status: 409 });
+    if (from.order_job_id) return NextResponse.json({ error: artLocked(from, (await orderNumbers(db, [from.order_job_id]))[from.order_job_id] || "the order") }, { status: 409 });
   }
   const imgs = from ? ((from.images || []) as any[]).slice(1) : Array.isArray(b.images) ? b.images.filter((i: any) => i?.driveId) : [];
   if (!imgs.length) return NextResponse.json({ error: from ? "Nothing to split" : "No images" }, { status: 400 });
@@ -142,11 +142,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   // Art locks (lib/line-sheets artLocked): an As is card, or any card on the
   // sheet's order, takes no art he hasn't seen. Grouping in art he's already
   // seen stays organizing.
-  let orderRead: Promise<any> | null = null;
+  // the job a card was ordered on (mig 228 order_job_id), or null
   const onOrder = async (id: string): Promise<string | null> => {
-    orderRead ||= sheetOrder(db, params.id);
-    const order = await orderRead;
-    return order && ((order.type_meta?.line_sheet_item_ids || []) as string[]).includes(id) ? (order.job_number || "the order") : null;
+    const { data } = await db.from("line_sheet_items").select("order_job_id").eq("id", id).maybeSingle();
+    const jobId = (data as any)?.order_job_id;
+    return jobId ? (await orderNumbers(db, [jobId]))[jobId] || "the order" : null;
   };
   // why `next` can't land on card `it`, or null: on the order, any picture
   // new to the card (production holds its own art, nothing else); As is,

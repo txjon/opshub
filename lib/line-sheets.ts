@@ -77,19 +77,9 @@ export function askedAgain(it: { client_verdict?: string | null; client_note?: s
 
 export const newImageId = () => Math.random().toString(36).slice(2, 9);
 
-// The sheet's order: the one intake job its As is cards go on
-// (api/studio/line-sheets/[id]/order); type_meta.line_sheet_item_ids is
-// the set already on it.
-export async function sheetOrder(db: any, sheetId: string): Promise<any> {
-  const { data } = await db.from("jobs").select("id, job_number, type_meta, phase")
-    .eq("type_meta->>line_sheet_id", sheetId).neq("phase", "cancelled")
-    .order("created_at", { ascending: true }).limit(1);
-  return ((data || []) as any[])[0] || null;
-}
-
 // ART LOCKS (Jon, Nov 29 2026). An As is card takes no new art: the picture
 // he approved is the one that ships; the reopen is HPD marking it Change,
-// saying what's changing. A card on the sheet's order takes no new art
+// saying what's changing. A card on an order (order_job_id, lib/planner-order) takes no new art
 // whatever its answer: production has its art, and the order never takes a
 // card twice, so a change happens on the order. The items route PATCH
 // refuses both; screens ask first so nothing uploads to be refused.
