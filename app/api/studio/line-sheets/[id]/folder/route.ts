@@ -4,7 +4,7 @@ import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { removeBriefFile } from "@/lib/brief-files-server";
 import { isPsdFile, generatePsdPreview } from "@/lib/psd-preview-server";
-import { cardsIn } from "@/lib/planner-folders";
+import { cardsIn, ensureCardFolder } from "@/lib/planner-folders";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,22 +35,8 @@ async function ctx(sheetId: string, cardId: string) {
   return { db, card: card as any };
 }
 
-// the card's design, made now if it has none
-async function ensureDesign(db: any, card: any): Promise<string> {
-  if (card.brief_id) return card.brief_id;
-  const { data, error } = await db.from("art_briefs").insert({
-    client_id: card.line_sheets.client_id, title: card.name || "Untitled", state: "working", source: "planner", internal_only: true,
-  } as never).select("id").single();
-  if (error || !data) throw new Error(error?.message || "Couldn't make the folder");
-  const { error: linkErr } = await db.from("line_sheet_items").update({ brief_id: (data as any).id } as never).eq("id", card.id).is("brief_id", null);
-  if (linkErr) throw new Error(linkErr.message);
-  // two opens racing: whichever design the card ended up with wins
-  const { data: now } = await db.from("line_sheet_items").select("brief_id").eq("id", card.id).single();
-  const won = (now as any)?.brief_id || (data as any).id;
-  if (won !== (data as any).id) await db.from("art_briefs").delete().eq("id", (data as any).id);
-  card.brief_id = won;
-  return won;
-}
+// the card's design, made now if it has none (lib/planner-folders)
+const ensureDesign = (db: any, card: any) => ensureCardFolder(db, card, card.line_sheets.client_id);
 
 const who = (role: string | null) => role === "designer" ? "designer" : role === "client" ? "client" : "hpd";
 

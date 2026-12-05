@@ -6,6 +6,7 @@ import { createResumableUploadSession } from "@/lib/drive-resumable";
 import { getDriveToken, getOrCreateNestedFolder } from "@/lib/drive-token";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { logPlannerEvent } from "@/lib/planner-events";
+import { ensureCardFolder } from "@/lib/planner-folders";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,9 @@ export const dynamic = "force-dynamic";
 // POST { upload: { file_name, mime_type } } → { uploadUrl } a Drive upload
 //      into the client's planner folder; the browser PUTs the bytes there
 // POST { title?, note?, files: [{ driveId, name }] } → { cardId }
+// Every file he shares is also a file in the card's folder (Dec 5 2026: five
+// jersey mockups showed as one tile there, the card's face), the same way
+// HPD's uploads are: the folder holds the files, the card shows them.
 const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 // keyed by the client id too: two clients with the same name never share a folder
 const folder = (c: { id: string; name: string }) => ["Planner", `${c.name || "Client"} ${String(c.id).slice(0, 8)}`, "Shared"];
@@ -43,7 +47,7 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
       return NextResponse.json({ uploadUrl });
     }
 
-    const files: { driveId: string; name: string | null }[] = (Array.isArray(b.files) ? b.files : [])
+    const files: { driveId: string; name: string | null; mime?: string; size?: number }[] = (Array.isArray(b.files) ? b.files : [])
       .filter((f: any) => f?.driveId).slice(0, 12).map((f: any) => ({ driveId: String(f.driveId), name: f.name ? String(f.name).slice(0, 200) : null }));
     if (!files.length) return NextResponse.json({ error: "Add a picture" }, { status: 400 });
     // the caller names Drive ids the server never saw: each must sit in THIS
@@ -51,9 +55,10 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
     const token = await getDriveToken();
     const home = await getOrCreateNestedFolder(token, folder({ id: (client as any).id, name }));
     for (const f of files) {
-      const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.driveId)}?fields=parents,mimeType`, { headers: { Authorization: `Bearer ${token}` } });
+      const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.driveId)}?fields=parents,mimeType,size`, { headers: { Authorization: `Bearer ${token}` } });
       const meta = r.ok ? await r.json().catch(() => null) : null;
       if (!meta || !(meta.parents || []).includes(home) || !OK_TYPE(String(meta.mimeType || ""))) return NextResponse.json({ error: "A picture didn't upload. Try again." }, { status: 400 });
+      f.mime = String(meta.mimeType); f.size = Number(meta.size) || 0;
     }
     // staff on the client's link: it saves, but as HPD (like an answer)
     let staff = false;
@@ -78,6 +83,16 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
       if (data) card = data; else lastErr = error?.message || "Couldn't add it";
     }
     if (!card) return NextResponse.json({ error: lastErr }, { status: 500 });
+    // his files in the card's folder (the card is already up: a failure here
+    // leaves it as it was and says so in the log, never undoes his share)
+    try {
+      const folderId = await ensureCardFolder(db, { id: card.id, name: title, brief_id: null }, (client as any).id);
+      const { error } = await db.from("art_brief_files").insert(files.map(f => ({
+        brief_id: folderId, file_name: f.name || "Shared file", drive_file_id: f.driveId,
+        mime_type: f.mime || null, file_size: f.size || null, kind: "client_intake", uploader_role: staff ? "hpd" : "client",
+      })) as never);
+      if (error) throw new Error(error.message);
+    } catch (e: any) { console.error("[planner share] folder files:", card.id, e?.message); }
     await db.from("line_sheets").update({ updated_at: new Date().toISOString(), ...(staff ? {} : { client_updated_at: new Date().toISOString() }) } as never).eq("id", sheet.id);
     // the team hears through the client digest (lib/planner-events)
     if (!staff) await logPlannerEvent(db, { sheet_id: sheet.id, item_id: card.id, kind: "share", note });

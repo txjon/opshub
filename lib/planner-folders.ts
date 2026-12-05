@@ -22,6 +22,24 @@ const count = async (q: any): Promise<number> => {
   return n || 0;
 };
 
+// the card's folder, made now if it has none (the first time something joins
+// it: a working file, another card, a name, or the pictures a client shares)
+export async function ensureCardFolder(db: Db, card: { id: string; name: string | null; brief_id: string | null }, clientId: string): Promise<string> {
+  if (card.brief_id) return card.brief_id;
+  const { data, error } = await db.from("art_briefs").insert({
+    client_id: clientId, title: card.name || "Untitled", state: "working", source: "planner", internal_only: true,
+  } as never).select("id").single();
+  if (error || !data) throw new Error(error?.message || "Couldn't make the folder");
+  const { error: linkErr } = await db.from("line_sheet_items").update({ brief_id: (data as any).id } as never).eq("id", card.id).is("brief_id", null);
+  if (linkErr) throw new Error(linkErr.message);
+  // two opens racing: whichever folder the card ended up with wins
+  const { data: now } = await db.from("line_sheet_items").select("brief_id").eq("id", card.id).single();
+  const won = (now as any)?.brief_id || (data as any).id;
+  if (won !== (data as any).id) await db.from("art_briefs").delete().eq("id", (data as any).id);
+  card.brief_id = won;
+  return won;
+}
+
 // every card pointing at it, dropped ones too (a dropped card restores)
 export const cardsIn = (db: Db, briefId: string) =>
   count(db.from("line_sheet_items").select("id", { count: "exact", head: true }).eq("brief_id", briefId));
