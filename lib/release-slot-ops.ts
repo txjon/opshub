@@ -142,7 +142,8 @@ export async function addSlot(
       brief_id: null,
       line_id: rerun ? `rerun:${(item as any).id}` : `item:${(item as any).id}`,
       item_id: (item as any).id,
-      format: (item as any).name,
+      // a re-run can sell under a new name ("Team Jersey - 69" from the samples)
+      format: (rerun && String(body.name || "").trim().slice(0, 120)) || (item as any).name,
       retail: (item as any).client_retail_per_unit ?? null,
       model: null,
       // pipeline: the run's real numbers ride along; re-run: last run
@@ -278,7 +279,16 @@ export async function patchSlot(
   if (format !== undefined || retail !== undefined) {
     if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
     const patch: Record<string, any> = {};
-    if (format !== undefined) patch.format = String(format || "").trim().slice(0, 60) || null;
+    if (format !== undefined) {
+      patch.format = String(format || "").trim().slice(0, 120) || null;
+      // a variant IS its name: never blank, never a twin on the release
+      const { data: row } = await db.from("release_slots").select("line_id").eq("id", String(slotId)).eq("release_id", release.id).maybeSingle();
+      if (String((row as any)?.line_id || "").startsWith("variant:")) {
+        if (!patch.format) return fail("Name the variant", 400);
+        const { data: twin } = await db.from("release_slots").select("id").eq("release_id", release.id).ilike("format", patch.format).neq("id", String(slotId)).limit(1);
+        if ((twin || []).length) return fail(`${patch.format} is already on this release`, 409);
+      }
+    }
     if (retail !== undefined) patch.retail = retail === null || retail === "" ? null : Math.max(0, Math.round(Number(retail) * 100) / 100 || 0);
     const { error } = await db.from("release_slots").update(patch)
       .eq("id", String(slotId)).eq("release_id", release.id);

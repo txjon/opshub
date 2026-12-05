@@ -89,7 +89,7 @@ export default function LineSheetTab({ params }: { params: { token: string } }) 
       <div style={{ borderTop: `1px solid ${C.line}`, marginTop: 48, paddingTop: 36 }}>
         <ReleaseSchedule embedded reloadKey={schedKey} onChanged={load} />
         {catalogFor && <ReleaseCatalogAdd title={catalogFor.title} onClose={() => setCatalogFor(null)} onDone={() => { load(); setSchedKey(k => k + 1); }}
-          load={async () => { const j = await fetch(`/api/portal/client/${token}/releases/${catalogFor.id}/slots`).then(r => r.json()); return ((j.rerunItems || []) as any[]).map(it => ({ id: it.id, name: it.name, thumbId: it.thumbId || null, qty: it.qty || null })); }}
+          load={async () => { const j = await fetch(`/api/portal/client/${token}/releases/${catalogFor.id}/slots`).then(r => r.json()); return ((j.rerunItems || []) as any[]).map(it => ({ id: it.id, name: it.name, thumbId: it.thumbId || null, qty: it.qty || null, onRelease: !!it.onRelease })); }}
           add={async body => { const r = await fetch(`/api/portal/client/${token}/releases/${catalogFor.id}/slots`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null); const j = r ? await r.json().catch(() => ({})) : { error: "That didn't save. Check your connection." }; return j?.error || null; }} />}
       </div>
     </div>

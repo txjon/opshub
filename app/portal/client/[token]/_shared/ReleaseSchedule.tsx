@@ -516,7 +516,7 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
                     : building ? <div style={{ marginTop: 4, fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: TONE[meta.tone] }}>{meta.label}{s.addedBy === "hpd" ? <span style={{ color: C.faint }}>{" \u00b7 HPD"}</span> : null}</div> : null}
                   {sub && <div style={{ marginTop: 3, fontSize: 10.5, color: C.muted, lineHeight: 1.35 }}>{sub}</div>}
                   {/* retail: his to set while it's not final; read-only after */}
-                  {building && !s.open ? <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun) || !!s.cardId || !!s.variantOf}
+                  {building && !s.open ? <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun && !s.variantOf) || !!s.cardId}
                     suggested={s.retail == null && pit?.cost != null ? Number(pit.cost) : null}
                     onSave={async (patch) => { if (await call("PATCH", "/slots", { slotId: s.id, ...patch })) onChanged(drop.id); }} />
                     : s.retail != null ? <div style={{ marginTop: 3, fontSize: 11, fontFamily: C.mono, color: C.muted }}>${s.retail}</div> : null}

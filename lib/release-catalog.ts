@@ -3,12 +3,14 @@
 //   pipeItems  — items on active jobs (ride along for launch timing)
 //   rerunItems — the CATALOG: pieces that have actually run (lib/run-gate),
 //                one per name|blank SKU, newest instance wins (the hub
-//                catalog rule), with their face (mockup > proof > print file)
+//                catalog rule), with their face (mockup > proof > print file).
+//                A piece already run back on THIS release stays listed
+//                (onRelease): it can still have variants made of it.
 // Paged: Supabase silently stops un-ranged selects at 1000 rows.
 import { hasRun } from "@/lib/run-gate";
 
 const ACTIVE_HIDDEN = ["complete", "archived", "cancelled", "on_hold"];
-export type PickerItem = { id: string; name: string; qty: number; thumbId: string | null };
+export type PickerItem = { id: string; name: string; qty: number; thumbId: string | null; onRelease?: boolean };
 
 async function paged(q: (from: number, to: number) => any): Promise<any[]> {
   const out: any[] = [];
@@ -42,10 +44,10 @@ export async function releaseItemCandidates(db: any, clientId: string, slottedIt
   for (const it of pipeItems) it.thumbId = thumbs[it.id] || null;
   const byKey = new Map<string, PickerItem>();
   for (const it of itemRows) {   // newest first
-    if (activeIds.has(it.id) || slottedItems.has(it.id)) continue;
+    if (activeIds.has(it.id)) continue;
     if (!hasRun(it.jobs?.phase, it.pipeline_stage)) continue;
     const key = `${(it.name || "").trim().toLowerCase()}|${(it.blank_sku || "").trim().toLowerCase()}`;
-    if (!byKey.has(key)) byKey.set(key, { id: it.id, name: it.name, qty: qtyOf(it), thumbId: thumbs[it.id] || null });
+    if (!byKey.has(key)) byKey.set(key, { id: it.id, name: it.name, qty: qtyOf(it), thumbId: thumbs[it.id] || null, ...(slottedItems.has(it.id) ? { onRelease: true } : {}) });
   }
   return { pipeItems, rerunItems: Array.from(byKey.values()) };
 }

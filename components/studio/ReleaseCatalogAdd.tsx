@@ -11,13 +11,13 @@
 import { useEffect, useState } from "react";
 import { H, primaryBtn, ghostBtn, inp, lbl, tag } from "@/lib/studio-theme";
 
-export type CatalogPiece = { id: string; name: string; thumbId: string | null; qty?: number | null };
+export type CatalogPiece = { id: string; name: string; thumbId: string | null; qty?: number | null; onRelease?: boolean };
 const thumb = (id: string) => `/api/files/thumbnail?id=${encodeURIComponent(id)}&thumb=1&size=300`;
 
 export function ReleaseCatalogAdd({ title, load, add, onClose, onDone }: {
   title: string;
   load: () => Promise<CatalogPiece[]>;
-  add: (body: { itemId: string; rerun: true } | { variantOf: string; name: string; note: string | null }) => Promise<string | null>;   // error or null
+  add: (body: { itemId: string; rerun: true; name: string } | { variantOf: string; name: string; note: string | null }) => Promise<string | null>;   // error or null
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -25,6 +25,7 @@ export function ReleaseCatalogAdd({ title, load, add, onClose, onDone }: {
   const [q, setQ] = useState("");
   const [pick, setPick] = useState<CatalogPiece | null>(null);
   const [names, setNames] = useState("");
+  const [backName, setBackName] = useState("");   // the name a run-it-back sells under
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -36,7 +37,7 @@ export function ReleaseCatalogAdd({ title, load, add, onClose, onDone }: {
   async function runBack() {
     if (!pick) return;
     setBusy(true); setErr("");
-    const e = await add({ itemId: pick.id, rerun: true });
+    const e = await add({ itemId: pick.id, rerun: true, name: backName.trim() || pick.name });
     setBusy(false);
     if (e) setErr(e); else { onDone(); onClose(); }
   }
@@ -67,12 +68,13 @@ export function ReleaseCatalogAdd({ title, load, add, onClose, onDone }: {
               : !list.length ? <div style={{ fontSize: 12.5, color: H.dim }}>{pieces.length ? "Nothing matches." : "Nothing in the catalog yet. A piece shows here once it's been made."}</div>
               : <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))", gap: 10 }}>
                   {list.map(p => (
-                    <button key={p.id} onClick={() => { setPick(p); setNames(""); setNote(""); setErr(""); }} style={{ padding: 0, background: "none", border: "none", cursor: "pointer", textAlign: "left", color: H.text, fontFamily: H.font, minWidth: 0 }}>
+                    <button key={p.id} onClick={() => { setPick(p); setNames(""); setNote(""); setBackName(p.name); setErr(""); }} style={{ padding: 0, background: "none", border: "none", cursor: "pointer", textAlign: "left", color: H.text, fontFamily: H.font, minWidth: 0 }}>
                       <span style={{ display: "block", aspectRatio: "1", borderRadius: 10, overflow: "hidden", background: "#fff" }}>
                         {p.thumbId && <img src={thumb(p.thumbId)} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
                       </span>
                       <span style={{ display: "block", fontSize: 10.5, fontWeight: 700, marginTop: 5, lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
-                      {p.qty ? <span style={{ display: "block", fontSize: 9.5, color: H.faint, fontFamily: H.mono }}>last run {p.qty.toLocaleString()}</span> : null}
+                      {p.onRelease ? <span style={{ display: "block", ...tag(H.green, 8.5), marginTop: 2 }}>On this release</span>
+                        : p.qty ? <span style={{ display: "block", fontSize: 9.5, color: H.faint, fontFamily: H.mono }}>last run {p.qty.toLocaleString()}</span> : null}
                     </button>
                   ))}
                 </div>}
@@ -81,10 +83,14 @@ export function ReleaseCatalogAdd({ title, load, add, onClose, onDone }: {
               <span style={{ width: 90, height: 90, borderRadius: 10, overflow: "hidden", background: "#fff", flex: "none" }}>
                 {pick.thumbId && <img src={thumb(pick.thumbId)} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
               </span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <button disabled={busy} onClick={runBack} style={{ ...ghostBtn, width: "100%", padding: "12px 14px", textAlign: "left" }}>Run it back · the same piece, ready to print</button>
-                <div style={{ fontSize: 11, color: H.faint, marginTop: 6 }}>Or make variants of it below.</div>
-              </div>
+              {pick.onRelease ? <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: H.dim, lineHeight: 1.5, paddingTop: 4 }}>Already run back on this release. Make more variants of it below.</div> : <div style={{ flex: 1, minWidth: 0 }}>
+                <label style={lbl}>Run it back as</label>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input value={backName} onChange={e => setBackName(e.target.value)} placeholder={pick.name} style={{ ...inp, flex: 1, minWidth: 0 }} />
+                  <button disabled={busy} onClick={runBack} style={{ ...ghostBtn, flex: "none", padding: "0 16px" }}>Run it back</button>
+                </div>
+                <div style={{ fontSize: 11, color: H.faint, marginTop: 6 }}>The same piece and its approved art, ready to print. Or make variants of it below.</div>
+              </div>}
             </div>
             <label style={{ ...lbl, marginTop: 16 }}>Variants · one name per line</label>
             <textarea value={names} onChange={e => setNames(e.target.value)} rows={5} placeholder={`${pick.name} #1\n${pick.name} #7\n${pick.name} #23`} style={{ ...inp, resize: "vertical", fontFamily: H.font }} />

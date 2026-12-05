@@ -587,6 +587,12 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
           onSpot,
           onRemove: (r, spot) => { void spotCall(r.id, { removeSpot: spot.id }); },
           onAdd: r => setAddFor(r),
+          onRenameLine: async (r, ln, name) => {
+            setErr("");
+            const j = await fetch(`/api/drops/${r.id}/slots`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slotId: ln.id, format: name }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
+            if (j.error) setErr(j.error);
+            await loadRels();
+          },
           onRemoveLine: async (r, ln) => {
             setBusy(true); setErr("");
             try {
@@ -761,7 +767,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         </div>
       )}
       {catalogFor && <ReleaseCatalogAdd title={catalogFor.title} onClose={() => setCatalogFor(null)} onDone={() => { void loadRels(); }}
-        load={async () => { const j = await fetch(`/api/drops/${catalogFor.id}/slots`).then(r => r.json()); return ((j.rerunItems || []) as any[]).map(it => ({ id: it.id, name: it.name, thumbId: it.thumbId || null, qty: it.qty || null })); }}
+        load={async () => { const j = await fetch(`/api/drops/${catalogFor.id}/slots`).then(r => r.json()); return ((j.rerunItems || []) as any[]).map(it => ({ id: it.id, name: it.name, thumbId: it.thumbId || null, qty: it.qty || null, onRelease: !!it.onRelease })); }}
         add={async body => { const j = await fetch(`/api/drops/${catalogFor.id}/slots`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => ({ error: "That didn't save" })); return j.error || null; }} />}
 
       {spotsFor && (() => {

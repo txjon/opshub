@@ -100,6 +100,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       onRemove: (r: ViewRelease, spot: OpenSpot) => void;
       onAdd: (r: ViewRelease) => void;                         // "+ Add": from the catalog, or open spots
       onRemoveLine: (r: ViewRelease, line: ReleaseLineView) => void;
+      onRenameLine: (r: ViewRelease, line: ReleaseLineView, name: string) => void;
     };
   };
 }) {
@@ -452,7 +453,13 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         {ln.thumb && <img src={thumbUrl(ln.thumb, 500)} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
       </span>
       <div style={{ padding: tiles ? "5px 2px 0" : "12px 14px 14px" }}>
-        <div style={{ fontSize: tiles ? 10.5 : 14, fontWeight: 900, textTransform: "uppercase", lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: tiles ? "nowrap" : "normal" }}>{ln.name}</div>
+        {staff?.spots && !readOnly && !tiles
+          // the name it sells under (the store's product name: sales match on it)
+          ? <input key={ln.name} defaultValue={ln.name} aria-label="Name" title="The name it sells under"
+              onBlur={e => { const v = e.target.value.trim(); if (v && v !== ln.name) staff.spots!.onRenameLine(x.r, ln, v); else e.target.value = ln.name; }}
+              onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+              style={{ width: "100%", boxSizing: "border-box", background: "transparent", border: "none", borderBottom: `1px dotted ${C.faint}`, outline: "none", color: C.text, fontFamily: C.font, fontSize: 14, fontWeight: 900, textTransform: "uppercase", padding: "0 0 2px" }} />
+          : <div style={{ fontSize: tiles ? 10.5 : 14, fontWeight: 900, textTransform: "uppercase", lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: tiles ? "nowrap" : "normal" }}>{ln.name}</div>}
         <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: ln.kind === "variant" || ln.kind === "rerun" ? C.green : C.blue, marginTop: 5 }}>{KIND[ln.kind]}</div>
         {ln.note && !tiles && <div style={{ fontSize: 11.5, color: C.dim, marginTop: 4, lineHeight: 1.4 }}>{ln.note}</div>}
       </div>

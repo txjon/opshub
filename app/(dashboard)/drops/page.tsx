@@ -564,7 +564,8 @@ function AddLines({ releaseId, onAdd }: { releaseId: string; onAdd: (body: any) 
   const [cands, setCands] = useState<{ cards?: any[]; briefs: any[]; pipeItems: any[]; rerunItems: any[]; products?: any[] } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   async function loadCands() {
-    try { setCands(await fetch(`/api/drops/${releaseId}/slots`).then(r => r.json())); }
+    // a piece already run back here stays in the list only for variants (the Planner's catalog screen)
+    try { const j = await fetch(`/api/drops/${releaseId}/slots`).then(r => r.json()); setCands({ ...j, rerunItems: (j.rerunItems || []).filter((it: any) => !it.onRelease) }); }
     catch { setCands({ briefs: [], pipeItems: [], rerunItems: [], products: [] }); }
   }
   async function add(id: string, body: any) {
