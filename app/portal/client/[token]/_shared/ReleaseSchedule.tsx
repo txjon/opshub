@@ -502,7 +502,9 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
                     {/* Post-handoff the lineup is just the lineup — no run
                         statuses, no ETAs (Jon, Aug 20: production logistics
                         are our altitude, not the client's). */}
-                    {!building
+                    {s.open
+                      ? (s.notes || "Waiting on a design")
+                      : !building
                       ? [s.retail != null ? `$${s.retail} retail` : "", showSold && s.soldUnits > 0 ? `sold ${Number(s.soldUnits).toLocaleString()}` : ""].filter(Boolean).join(" \u00b7 ")
                       : s.rerun
                         ? `new run${lu.total > 0 ? ` · this run ${lu.total.toLocaleString()} pcs` : lastRunPcs > 0 ? ` · last run ${lastRunPcs.toLocaleString()} pcs` : ""}${s.retail != null ? ` · $${s.retail} retail` : ""}`
@@ -516,10 +518,11 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
                 ) : building ? (
                   <span style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: TONE[meta.tone], whiteSpace: "nowrap" }}>{meta.label}</span>
                 ) : null}
-                {building && <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun) || !!s.cardId}
+                {/* an open spot is HPD's to set and fill: he sees it, read-only */}
+                {building && !s.open && <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun) || !!s.cardId}
                   suggested={s.retail == null && pit?.cost != null ? Number(pit.cost) : null}
                   onSave={async (patch) => { if (await call("PATCH", "/slots", { slotId: s.id, ...patch })) onChanged(drop.id); }} />}
-                {building && (
+                {building && !s.open && (
                   <button onClick={async () => { setBusy(s.id); if (await call("DELETE", `/slots?slotId=${s.id}`)) onChanged(drop.id); setBusy(null); }}
                     style={{ background: "none", border: "none", color: C.faint, fontSize: 16, cursor: "pointer", lineHeight: 1 }} aria-label="Remove">×</button>
                 )}

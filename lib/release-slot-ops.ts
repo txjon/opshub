@@ -9,6 +9,7 @@
 //            everything our client can do")
 import { hasRun } from "@/lib/run-gate";
 import { publishedImageIds, publishedFace } from "@/lib/line-sheets";
+import { isOpenLineId } from "@/lib/release-lanes";
 
 type Db = any; // supabase service-role client
 export type SlotActor = "client" | "ops";
@@ -34,8 +35,9 @@ export async function addSlot(
   const { count } = await db.from("release_slots").select("id", { count: "exact", head: true }).eq("release_id", release.id);
 
   if (cardId) {
-    // Card lane (mig 217): a card from the client's board. The client adds
-    // As is cards; HPD adds As is or Change (Jon, Nov 26). It has to be on
+    // Card lane (mig 217): a card from the client's board. Any card that
+    // isn't Passed, either side (Jon, Dec 2026: a concept goes into the
+    // pre-order before it's developed; "that was linear thinking"). It has to be on
     // the board he can see: published, with art, not dropped. A card can be
     // in several releases, once each.
     const { data: card } = await db.from("line_sheet_items")
@@ -45,9 +47,7 @@ export async function addSlot(
     // he must have SEEN its art: a published picture (an unpaired draft half
     // carries added_in but nothing he's been shown)
     if ((card as any).dropped || (card as any).added_in == null || !publishedFace((card as any).images, await publishedImageIds(db, (card as any).sheet_id))) return fail("That piece isn't on the planner yet.", 409);
-    const v = (card as any).client_verdict;
-    const allowed = actor === "client" ? v === "asis" : v === "asis" || v === "change";
-    if (!allowed) return fail(actor === "client" ? "Only As is cards go into a release" : "Only As is or Change cards go into a release", 409);
+    if ((card as any).client_verdict === "pass") return fail("A passed card doesn't go into a release", 409);
     const { data, error } = await db.from("release_slots").insert({
       company_id: release.company_id || null,
       release_id: release.id,
@@ -181,11 +181,64 @@ export async function addSlot(
   return { slotId: (data as any).id };
 }
 
+// ── OPEN SPOTS (Dec 2026): holes in the lineup, HPD's to set and fill. The
+//    client sees them, read-only. ───────────────────────────────────────
+const isOpenRow = async (db: Db, release: ReleaseRow, slotId: string): Promise<boolean> => {
+  const { data } = await db.from("release_slots").select("line_id").eq("id", String(slotId || "")).eq("release_id", release.id).maybeSingle();
+  return isOpenLineId((data as any)?.line_id);
+};
+
+// n open spots of one kind ("Hoodie"), with an optional note, at the end
+export async function addOpenSlots(
+  db: Db, release: ReleaseRow, body: { format?: unknown; note?: unknown; count?: unknown }, actor: SlotActor,
+): Promise<SlotOpFail | { added: number }> {
+  if (actor !== "ops") return fail("Open spots are HPD's", 403);
+  if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
+  const format = String(body.format || "").trim().slice(0, 60);
+  if (!format) return fail("Say what goes there (T-shirt, Hoodie…)", 400);
+  const note = String(body.note || "").trim().slice(0, 500) || null;
+  const n = Math.max(1, Math.min(24, Math.round(Number(body.count) || 1)));
+  const { data: last } = await db.from("release_slots").select("sort_order").eq("release_id", release.id).order("sort_order", { ascending: false }).limit(1);
+  const base = (((last || []) as any[])[0]?.sort_order ?? -1) + 1;
+  const rows = Array.from({ length: n }, (_, i) => ({
+    company_id: release.company_id || null, release_id: release.id, brief_id: null,
+    line_id: `open:${crypto.randomUUID()}`, line_sheet_item_id: null,
+    format, line_notes: note, retail: null, model: null, added_by: "hpd", sort_order: base + i,
+  }));
+  const { error } = await db.from("release_slots").insert(rows);
+  if (error) return fail(error.message, 500);
+  return { added: n };
+}
+
+// A card into an open spot: the card's line takes the spot's place and the
+// spot goes. A card already elsewhere on the lineup moves into the spot (one
+// line per card per release, never two).
+export async function fillOpenSlot(
+  db: Db, release: ReleaseRow, body: { slotId?: unknown; cardId?: unknown }, actor: SlotActor,
+): Promise<SlotOpFail | { slotId: string }> {
+  if (actor !== "ops") return fail("Open spots are HPD's", 403);
+  if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
+  const { data: spot } = await db.from("release_slots").select("id, line_id, sort_order").eq("id", String(body.slotId || "")).eq("release_id", release.id).maybeSingle();
+  if (!spot || !isOpenLineId((spot as any).line_id)) return fail("That spot is already filled", 409);
+  const cardId = String(body.cardId || "");
+  let { data: line } = await db.from("release_slots").select("id").eq("release_id", release.id).eq("line_sheet_item_id", cardId).maybeSingle();
+  if (!line) {
+    const out = await addSlot(db, release, { cardId }, actor);
+    if (isSlotOpFail(out)) return out;
+    line = { id: out.slotId };
+  }
+  const { error } = await db.from("release_slots").update({ sort_order: (spot as any).sort_order }).eq("id", (line as any).id);
+  if (error) return fail(error.message, 500);
+  await db.from("release_slots").delete().eq("id", (spot as any).id);
+  return { slotId: (line as any).id };
+}
+
 // ── DELETE: remove a line ─────────────────────────────────────────────
 export async function removeSlot(
   db: Db, release: ReleaseRow, slotId: string, actor: SlotActor,
 ): Promise<SlotOpFail | { ok: true }> {
   if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
+  if (actor === "client" && await isOpenRow(db, release, slotId)) return fail("Open spots are HPD's", 403);
   await db.from("release_slots").delete().eq("id", String(slotId || "")).eq("release_id", release.id);
   return { ok: true };
 }
@@ -198,6 +251,7 @@ export async function patchSlot(
 ): Promise<SlotOpFail | { ok: true }> {
   const { slotId, qtys, format, retail } = body;
   if (!slotId) return fail("Missing slot", 400);
+  if (actor === "client" && await isOpenRow(db, release, slotId)) return fail("Open spots are HPD's", 403);
   if (format !== undefined || retail !== undefined) {
     if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
     const patch: Record<string, any> = {};

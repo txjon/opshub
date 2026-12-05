@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { addSlot, isSlotOpFail } from "@/lib/release-slot-ops";
+import { addSlot, isSlotOpFail, addOpenSlots, fillOpenSlot, removeSlot } from "@/lib/release-slot-ops";
+import { isOpenLineId } from "@/lib/release-lanes";
 import { boardReleases, OPEN_RELEASE } from "@/lib/line-sheets";
 
 export const runtime = "nodejs";
@@ -17,6 +18,9 @@ export const dynamic = "force-dynamic";
 //        release for this client). Each card goes in as HPD (As is or
 //        Change; lib/release-slot-ops addSlot). Per-card results come back:
 //        { releaseId, added, skipped: [{ cardId, error }] }
+// POST → open spots (Dec 2026, lib/release-slot-ops): { releaseId, spots:
+//        { format, note?, count } } adds them · { releaseId, fill: { slotId,
+//        cardId } } puts a card in one · { releaseId, removeSpot: slotId }.
 const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
 async function guard(id: string) {
@@ -38,6 +42,19 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const g = await guard(params.id); if ("res" in g) return g.res;
   const { db, sheet } = g;
   const b = await req.json().catch(() => ({} as any));
+  if (b.spots || b.fill || b.removeSpot) {
+    const { data: rel } = await db.from("releases").select("id, client_id, status, company_id").eq("id", String(b.releaseId || "")).maybeSingle();
+    if (!rel || (rel as any).client_id !== sheet.client_id) return NextResponse.json({ error: "That release isn't this client's" }, { status: 400 });
+    if (b.removeSpot) {
+      const { data: row } = await db.from("release_slots").select("line_id").eq("id", String(b.removeSpot)).eq("release_id", (rel as any).id).maybeSingle();
+      if (!isOpenLineId((row as any)?.line_id)) return NextResponse.json({ error: "That isn't an open spot" }, { status: 409 });
+    }
+    const out = b.spots ? await addOpenSlots(db, rel as any, b.spots, "ops")
+      : b.fill ? await fillOpenSlot(db, rel as any, b.fill, "ops")
+      : await removeSlot(db, rel as any, String(b.removeSpot), "ops");
+    if (isSlotOpFail(out)) return NextResponse.json({ error: out.error }, { status: out.status });
+    return NextResponse.json({ ok: true, ...out });
+  }
   const cardIds: string[] = Array.isArray(b.cardIds) ? b.cardIds.map(String).slice(0, 200) : [];
   if (!cardIds.length) return NextResponse.json({ error: "No cards" }, { status: 400 });
   let release: any = null;

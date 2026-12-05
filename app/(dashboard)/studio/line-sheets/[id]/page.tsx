@@ -9,7 +9,7 @@ import { useConfirm } from "@/components/useConfirm";
 // @ts-ignore — plain-JS lib, no declarations
 import { uploadToDrive } from "@/lib/drive-upload-client";
 import { layoutNumbering, noteIsStale, askedAgain, badgeFor, artLocked } from "@/lib/line-sheets";
-import { LineSheetView, LS, type ViewItem, type SaveBody, type ViewRelease } from "@/components/LineSheetView";
+import { LineSheetView, LS, type ViewItem, type SaveBody, type ViewRelease, type OpenSpot } from "@/components/LineSheetView";
 import { VerdictRow } from "@/components/LineSheetVerdicts";
 import { StudioImportPicker } from "@/components/StudioImportPicker";
 import { DesignFolder } from "@/components/studio/DesignFolder";
@@ -63,6 +63,10 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
   // board cards each already holds.
   const [rels, setRels] = useState<ViewRelease[]>([]);   // the client's open releases: chips, Add to release, Schedule
   const [relPick, setRelPick] = useState(false);          // the bar's "Add to release" list
+  // OPEN SPOTS (Dec 2026): adding them to a release, and the "which card?" picker for one
+  const [spotsFor, setSpotsFor] = useState<ViewRelease | null>(null);
+  const [spotForm, setSpotForm] = useState({ count: 1, format: "", note: "" });
+  const [fillFor, setFillFor] = useState<{ r: ViewRelease; spot: OpenSpot } | null>(null);
   const [newRel, setNewRel] = useState("");
   const loadRels = () => fetch(`/api/studio/line-sheets/${params.id}/releases`).then(r => r.json()).then(j => { if (Array.isArray(j.releases)) setRels(j.releases); }).catch(() => {});
   useEffect(() => { loadRels(); /* eslint-disable-next-line */ }, [params.id]);
@@ -317,6 +321,22 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
       await loadRels();
     } finally { setBusy(false); }
   }
+  // one door for the open-spot actions (api/.../releases), the board reloads after
+  async function spotCall(releaseId: string, body: any): Promise<boolean> {
+    setBusy(true); setErr("");
+    try {
+      const r = await fetch(`/api/studio/line-sheets/${params.id}/releases`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ releaseId, ...body }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
+      if (r.error) { setErr(r.error); return false; }
+      await loadRels();
+      return true;
+    } finally { setBusy(false); }
+  }
+  // a picked card fills the spot at once; nothing picked = ask which
+  async function onSpot(r: ViewRelease, spot: OpenSpot) {
+    if (!selected.length) { setFillFor({ r, spot }); return; }
+    const [first] = selected;
+    if (await spotCall(r.id, { fill: { slotId: spot.id, cardId: first } })) setSelected(sel => sel.filter(x => x !== first));
+  }
   async function pairSelected() {
     if (selected.length !== 2) return;
     const [front, back] = selected;
@@ -557,6 +577,11 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         onSelect: (id, shift) => { if (!justDragged.current) toggleSel(id, shift); },
         numberOf: v => { const it = raw.get(v.id); return it ? noOf(it) : null; },
         tools,
+        spots: sheet.archived_at ? undefined : {
+          onSpot,
+          onRemove: (r, spot) => { void spotCall(r.id, { removeSpot: spot.id }); },
+          onAdd: r => { setSpotForm({ count: 1, format: "", note: "" }); setSpotsFor(r); },
+        },
         onRename: (v, name) => { const it = raw.get(v.id); if (it && name !== (it.name || "")) patchItem({ id: v.id, name }).then(load); },
         footnote: v => {
           const inRels = rels.filter(r => r.cardIds.includes(v.id)).map(r => r.title);
@@ -685,6 +710,71 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
               {selected.length > 2 && <button disabled={busy} onClick={groupSelected} style={{ ...link, color: H.blue }}>Group as one</button>}
               <a href={`/api/studio/line-sheets/${params.id}/download?pick=${selected.join(",")}`} download style={link}>↓ Download</a>
               <button disabled={busy} onClick={dropSelected} style={{ ...link, color: H.red, marginLeft: "auto" }}>Remove</button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {spotsFor && (() => {
+        const f = spotForm, n = Math.max(1, Math.min(24, f.count || 1)), kind = f.format.trim();
+        const pick = (k: string) => setSpotForm(x => ({ ...x, format: k }));
+        return (
+          <div onClick={e => { if (e.target === e.currentTarget && !busy) setSpotsFor(null); }} style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+            <div style={{ background: "#161616", border: `1px solid ${H.line}`, borderRadius: 18, width: "100%", maxWidth: 440, padding: "20px 22px" }}>
+              <div style={tag(H.faint, 10)}>{spotsFor.title}</div>
+              <div style={{ fontSize: 15, fontWeight: 900, textTransform: "uppercase", marginTop: 4 }}>Add open spots</div>
+              <label style={{ ...lbl, marginTop: 14 }}>What goes there</label>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+                {["T-shirt", "Hoodie", "Crewneck", "Hat", "Pants"].map(k => <button key={k} onClick={() => pick(k)} style={{ ...ghostBtn, padding: "7px 12px", borderColor: kind === k ? H.amber : H.line, color: kind === k ? H.amber : H.text }}>{k}</button>)}
+              </div>
+              <input value={f.format} onChange={e => pick(e.target.value)} placeholder="or type it: Shorts, Sticker pack…" style={inp} />
+              <label style={{ ...lbl, marginTop: 12 }}>How many</label>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <button onClick={() => setSpotForm(x => ({ ...x, count: Math.max(1, n - 1) }))} style={{ ...ghostBtn, padding: "6px 14px", fontSize: 15 }}>−</button>
+                <span style={{ fontFamily: H.mono, fontSize: 18, fontWeight: 800, minWidth: 28, textAlign: "center" }}>{n}</span>
+                <button onClick={() => setSpotForm(x => ({ ...x, count: Math.min(24, n + 1) }))} style={{ ...ghostBtn, padding: "6px 14px", fontSize: 15 }}>+</button>
+              </div>
+              <label style={{ ...lbl, marginTop: 12 }}>Note <span style={{ color: H.faint }}>(optional, the client sees it)</span></label>
+              <input value={f.note} onChange={e => setSpotForm(x => ({ ...x, note: e.target.value }))} placeholder="e.g. the fleece he mentioned" style={inp} />
+              <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+                <button disabled={busy} onClick={() => setSpotsFor(null)} style={{ ...ghostBtn, border: "none", color: H.faint }}>Cancel</button>
+                <button disabled={busy || !kind} onClick={async () => { if (await spotCall(spotsFor.id, { spots: { format: kind, note: f.note.trim() || null, count: n } })) setSpotsFor(null); }}
+                  style={{ ...primaryBtn, marginLeft: "auto", padding: "12px 22px", opacity: kind ? 1 : 0.5 }}>{busy ? "Adding…" : kind ? `Add ${n} ${kind} spot${n === 1 ? "" : "s"}` : "Add spots"}</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {fillFor && (() => {
+        // any card on the board but Passed; one already in this release moves into the spot
+        const choices = items.filter(i => i.client_verdict !== "pass");
+        return (
+          <div onClick={e => { if (e.target === e.currentTarget && !busy) setFillFor(null); }} style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
+            <div style={{ background: "#161616", border: `1px solid ${H.line}`, borderRadius: 18, width: "100%", maxWidth: 640, maxHeight: "calc(100vh - 24px)", display: "flex", flexDirection: "column" }}>
+              <div style={{ padding: "18px 20px 10px" }}>
+                <div style={tag(H.faint, 10)}>{fillFor.r.title} · {fillFor.spot.format} spot</div>
+                <div style={{ fontSize: 15, fontWeight: 900, textTransform: "uppercase", marginTop: 4 }}>Which card goes here?</div>
+                {fillFor.spot.note && <div style={{ fontSize: 12, color: H.dim, marginTop: 4 }}>{fillFor.spot.note}</div>}
+              </div>
+              <div style={{ overflowY: "auto", padding: "0 20px 16px", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))", gap: 10 }}>
+                {choices.map((it: any) => {
+                  const face = (it.images || [])[0]?.driveId;
+                  return (
+                    <button key={it.id} disabled={busy} onClick={async () => { if (await spotCall(fillFor.r.id, { fill: { slotId: fillFor.spot.id, cardId: it.id } })) setFillFor(null); }}
+                      style={{ padding: 0, background: "none", border: "none", cursor: "pointer", textAlign: "left", color: H.text, fontFamily: H.font, minWidth: 0 }}>
+                      <span style={{ display: "block", aspectRatio: "1", borderRadius: 10, overflow: "hidden", background: "#fff" }}>
+                        {face && <img src={`/api/files/thumbnail?id=${encodeURIComponent(face)}&thumb=1&size=300`} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
+                      </span>
+                      <span style={{ display: "block", fontSize: 10.5, fontWeight: 700, marginTop: 5, lineHeight: 1.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{it.name || "Untitled"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ borderTop: `1px solid ${H.line}`, padding: "12px 20px", display: "flex" }}>
+                {err && <span style={{ color: H.red, fontSize: 12, alignSelf: "center" }}>{err}</span>}
+                <button disabled={busy} onClick={() => setFillFor(null)} style={{ ...ghostBtn, border: "none", color: H.faint, marginLeft: "auto" }}>Cancel</button>
+              </div>
             </div>
           </div>
         );

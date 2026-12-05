@@ -163,17 +163,27 @@ export async function clientSheetView(db: Db, sheet: { id: string; current_versi
 // THE PLANNER'S RELEASES (Jon, Nov 27 2026: releases are part of planning).
 // One lookup for both seats: the client's open releases (not cut, done or
 // shelved), newest first, each with the board cards already on it. They're
-// the board's release filters and the "Add to release" list.
+// the board's release filters and the "Add to release" list. lineup = its
+// cards and open spots in order: the release sections at the top of the
+// board (Dec 2026).
 export const OPEN_RELEASE = ["building", "ready", "live", "closed"];
-export type BoardRelease = { id: string; title: string; status: string; target_live_date: string | null; cardIds: string[] };
+export type BoardRelease = { id: string; title: string; status: string; target_live_date: string | null; cardIds: string[]; lineup: BoardLine[] };
+// one place on a release's lineup, as the board shows it: a card, or an open spot
+export type BoardLine = { cardId: string } | { open: { id: string; format: string; note: string | null } };
 export async function boardReleases(db: Db, clientId: string): Promise<BoardRelease[]> {
   const { data: rels } = await db.from("releases").select("id, title, status, target_live_date, created_at")
     .eq("client_id", clientId).in("status", OPEN_RELEASE).order("created_at", { ascending: false });
   const ids = ((rels || []) as any[]).map(r => r.id);
   const onIt: Record<string, string[]> = {};
+  const lineup: Record<string, BoardLine[]> = {};
   if (ids.length) {
-    const { data: slots } = await db.from("release_slots").select("release_id, line_sheet_item_id").in("release_id", ids).not("line_sheet_item_id", "is", null).range(0, 4999);
-    for (const x of (slots || []) as any[]) (onIt[x.release_id] ||= []).push(x.line_sheet_item_id);
+    // its board cards and open spots, in lineup order (other lanes are /drops')
+    const { data: slots } = await db.from("release_slots").select("id, release_id, line_id, line_sheet_item_id, format, line_notes, sort_order")
+      .in("release_id", ids).or('line_sheet_item_id.not.is.null,line_id.like."open:*"').order("sort_order").range(0, 4999);
+    for (const x of (slots || []) as any[]) {
+      if (x.line_sheet_item_id) { (onIt[x.release_id] ||= []).push(x.line_sheet_item_id); (lineup[x.release_id] ||= []).push({ cardId: x.line_sheet_item_id }); }
+      else (lineup[x.release_id] ||= []).push({ open: { id: x.id, format: x.format || "Open", note: x.line_notes || null } });
+    }
   }
-  return ((rels || []) as any[]).map(r => ({ id: r.id, title: r.title, status: r.status, target_live_date: r.target_live_date || null, cardIds: onIt[r.id] || [] }));
+  return ((rels || []) as any[]).map(r => ({ id: r.id, title: r.title, status: r.status, target_live_date: r.target_live_date || null, cardIds: onIt[r.id] || [], lineup: lineup[r.id] || [] }));
 }

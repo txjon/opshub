@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { isRerunLineId, isProductLineId, isCardLineId, briefApproved } from "@/lib/release-lanes";
+import { isRerunLineId, isProductLineId, isCardLineId, isOpenLineId, briefApproved } from "@/lib/release-lanes";
 import { hubClientLookup } from "@/lib/hub-client";
 import { clientSheetView, clientBoard, publishedImageIds, publishedFace } from "@/lib/line-sheets";
 
@@ -63,6 +63,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
           itemId: s.item_id || null,
           rerun: isRerunLineId(s.line_id),
           product: isProductLineId(s.line_id),
+          open: isOpenLineId(s.line_id),   // an open spot: format = what goes there, notes = his idea
           ideaTitle: s.art_briefs?.title || null,
           briefState: s.art_briefs?.state || null,
           // item-sourced lines are real by definition — always ready
@@ -71,15 +72,17 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
         });
       }
     }
-    // His board's As is cards, for the release picker's "From the board" tab
-    // (mig 217). Read through THE client view, so only published art shows.
+    // His board's cards, for the release picker's "From the board" tab
+    // (mig 217). Any card he hasn't passed (Jon, Dec 2026: he puts concepts
+    // in the pre-order too). Read through THE client view, so only published
+    // art shows.
     const boardCards: any[] = [];
     {
       // THE board (lib/line-sheets clientBoard), the same one his tab shows
       const board = await clientBoard(db, client.id);
       if (board) {
         const view = await clientSheetView(db, board);
-        for (const it of view.items) if (it.verdict === "asis") boardCards.push({ id: it.id, name: it.name, itemNo: it.item_no, thumb: it.images[0]?.driveId || null });
+        for (const it of view.items) if (it.verdict !== "pass") boardCards.push({ id: it.id, name: it.name, itemNo: it.item_no, thumb: it.images[0]?.driveId || null });
       }
     }
     const shown = releases || [];

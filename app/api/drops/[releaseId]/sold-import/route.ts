@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { parseSalesCsv, matchSalesToSlots } from "@/lib/shopify-sales-import";
-import { isPipelineSlot } from "@/lib/release-lanes";
+import { isPipelineSlot, isOpenSlot } from "@/lib/release-lanes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,7 +42,8 @@ export async function POST(req: NextRequest, { params }: { params: { releaseId: 
       .select("id, line_id, item_id, format, items!release_slots_item_id_fkey(name)").eq("release_id", (release as any).id);
     // A line's join name = final name (format, stamped at the naming gate),
     // falling back to the linked item's name for pipeline lines.
-    const named = (slots || []).map((s: any) => ({
+    // an open spot's name is a garment type ("Hoodie"), never a product: no sales land on it
+    const named = (slots || []).filter((s: any) => !isOpenSlot(s)).map((s: any) => ({
       id: s.id,
       name: String(s.format || s.items?.name || "").trim(),
       pipeline: isPipelineSlot(s),
