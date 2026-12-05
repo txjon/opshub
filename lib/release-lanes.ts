@@ -53,11 +53,26 @@ export const isCardSlot = (s: SlotLike): boolean => isCardLineId(s.line_id ?? s.
 export const isOpenLineId = (lineId?: string | null): boolean =>
   typeof lineId === "string" && lineId.startsWith("open:");
 export const isOpenSlot = (s: SlotLike): boolean => isOpenLineId(s.line_id ?? s.lineId);
+// Variant (Dec 2026, Jon: the same jersey with 5 different back numbers). A
+// catalog piece made again with a change: line_id "variant:{sourceItemId}:{uuid}"
+// (one release may hold many variants of one piece; the one-row-per-item index
+// only covers item_id), format = its own name ("Jersey #7"), line_notes = what
+// changes. Before the cut item_id is null; the cut/buy copies the source under
+// the new name with its art NOT approved (a new proof), then item_id = the born
+// item and it rides like any made line.
+export const isVariantLineId = (lineId?: string | null): boolean =>
+  typeof lineId === "string" && lineId.startsWith("variant:");
+export const isVariantSlot = (s: SlotLike): boolean => isVariantLineId(s.line_id ?? s.lineId);
+export const variantSourceOf = (s: SlotLike): string | null => {
+  const l = s.line_id ?? s.lineId;
+  return isVariantLineId(l) ? String(l).split(":")[1] || null : null;
+};
+
 // lines the board still owns: cards (they order from the board) and open spots
 export const isBoardSlot = (s: SlotLike): boolean => isCardSlot(s) || isOpenSlot(s);
 
 export const isPipelineSlot = (s: SlotLike): boolean =>
-  !!(s.item_id ?? s.itemId) && !isRerunSlot(s);
+  !!(s.item_id ?? s.itemId) && !isRerunSlot(s) && !isVariantSlot(s);
 
 // Does the cut have work to do here? (brief lines or re-runs on the lineup)
 export const lineupNeedsCut = (slots: SlotLike[]): boolean =>
@@ -158,7 +173,7 @@ export const releaseNumbersDone = (slots: (SlotLike & { qtys?: Record<string, un
 
 // ── Line state: one truth, two label registers ─────────────────────────
 export type LineState =
-  | "rerun_ready" | "design_pending" | "design_ready" | "art_in_progress" | "card_passed" | "card_gone" | "open_spot"
+  | "rerun_ready" | "design_pending" | "design_ready" | "art_in_progress" | "card_passed" | "card_gone" | "open_spot" | "variant"
   | "on_press" | "in_transit" | "landed" | "in_store";
 
 export const lineState = (
@@ -167,6 +182,8 @@ export const lineState = (
   opts: { releaseCut: boolean; briefState?: string | null; cardVerdict?: string | null },
 ): LineState => {
   if (isOpenSlot(slot)) return "open_spot";
+  // a variant before its run: the design is known, its proof comes on the order
+  if (isVariantSlot(slot) && !(slot.item_id ?? slot.itemId)) return "variant";
   if (isRerunSlot(slot) && !opts.releaseCut) return "rerun_ready";
   if (isCardSlot(slot) && !(slot.item_id ?? slot.itemId)) {
     // cardVerdict "gone" = the card was dropped or grouped away on the board
@@ -198,6 +215,7 @@ export const LINE_LABELS: Record<"internal" | "client", Record<LineState, LineLa
     card_passed: { label: "Passed on the board", tone: "amber" },
     card_gone: { label: "Off the board", tone: "amber" },
     open_spot: { label: "Open spot", tone: "amber" },
+    variant: { label: "New variant", tone: "green" },
     on_press: { label: "On press", tone: "blue" },
     in_transit: { label: "In transit", tone: "purple" },
     landed: { label: "Landed", tone: "green" },
@@ -211,6 +229,7 @@ export const LINE_LABELS: Record<"internal" | "client", Record<LineState, LineLa
     card_passed: { label: "You passed on this", tone: "amber" },
     card_gone: { label: "No longer on the line", tone: "amber" },
     open_spot: { label: "Open spot", tone: "amber" },
+    variant: { label: "New variant", tone: "green" },
     on_press: { label: "In production", tone: "blue" },
     in_transit: { label: "On its way", tone: "blue" },
     landed: { label: "Landed", tone: "green" },

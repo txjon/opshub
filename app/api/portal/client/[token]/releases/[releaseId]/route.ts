@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { isPipelineSlot, isCardSlot, isOpenSlot, briefApproved } from "@/lib/release-lanes";
+import { isPipelineSlot, isCardSlot, isOpenSlot, isVariantSlot, briefApproved } from "@/lib/release-lanes";
 import { hubClientLookup } from "@/lib/hub-client";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { logPlannerEvent } from "@/lib/planner-events";
@@ -49,8 +49,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
       (release as any)._newLines = (slots || []).filter((s: any) => !isPipelineSlot(s)).length;
       (release as any)._pipeLines = (slots || []).filter((s: any) => isPipelineSlot(s)).length;
       // a board card (mig 217) is ready when it's As is; a Change is still art in progress
-      // an open spot is never ready: it has nothing in it yet
-      const unready = (slots || []).filter((s: any) => !s.item_id && (isOpenSlot(s) ? true : isCardSlot(s) ? s.line_sheet_items?.client_verdict !== "asis" || !!s.line_sheet_items?.dropped : !briefApproved(s.art_briefs?.state))).length;
+      // an open spot is never ready: it has nothing in it yet; a variant is
+      // (its design is the catalog piece; its own proof comes on the order)
+      const unready = (slots || []).filter((s: any) => !s.item_id && (isOpenSlot(s) ? true : isVariantSlot(s) ? false : isCardSlot(s) ? s.line_sheet_items?.client_verdict !== "asis" || !!s.line_sheet_items?.dropped : !briefApproved(s.art_briefs?.state))).length;
       if (unready > 0) return NextResponse.json({ error: `${unready} line${unready === 1 ? "" : "s"} still need${unready === 1 ? "s" : ""} an approved design first` }, { status: 400 });
       updates.status = "ready";
       updates.status_timestamps = { ...((release as any).status_timestamps || {}), ready: new Date().toISOString() };

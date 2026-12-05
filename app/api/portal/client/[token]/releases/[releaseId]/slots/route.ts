@@ -4,14 +4,16 @@ import { hubClientLookup } from "@/lib/hub-client";
 import { addSlot, removeSlot, patchSlot, isSlotOpFail } from "@/lib/release-slot-ops";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { logPlannerEvent } from "@/lib/planner-events";
+import { releaseItemCandidates } from "@/lib/release-catalog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // Client-hub slot ops — thin wrapper over lib/release-slot-ops (the ONE
 // implementation, shared with the internal /api/drops slots route).
+// GET    → his catalog for this release's picker: { rerunItems } (lib/release-catalog)
 // POST   → add a line ({ briefId, lineId } | { briefId } | { itemId } |
-//          { itemId, rerun: true }); building only for clients.
+//          { itemId, rerun: true } | { variantOf, name, note }); building only for clients.
 // DELETE → ?slotId= remove while building.
 // PATCH  → { slotId, qtys } after close (Corey's step 5), or
 //          { slotId, format, retail } while building.
@@ -30,6 +32,18 @@ async function owned(token: string, releaseId: string) {
   const { data: release } = await db.from("releases").select("id, client_id, status, company_id, title").eq("id", releaseId).single();
   if (!release || (release as any).client_id !== client.id) return null;
   return { db, release: release as any };
+}
+
+export async function GET(_req: NextRequest, { params }: { params: { token: string; releaseId: string } }) {
+  try {
+    const ctx = await owned(params.token, params.releaseId);
+    if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const { data: mine } = await ctx.db.from("release_slots").select("item_id").eq("release_id", ctx.release.id);
+    const { rerunItems } = await releaseItemCandidates(ctx.db, ctx.release.client_id, new Set(((mine || []) as any[]).map(s => s.item_id).filter(Boolean)));
+    return NextResponse.json({ rerunItems });
+  } catch (e: any) {
+    return NextResponse.json({ error: e?.message || "Failed" }, { status: 500 });
+  }
 }
 
 async function isStaff() {

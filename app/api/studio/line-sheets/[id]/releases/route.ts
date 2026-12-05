@@ -21,6 +21,7 @@ export const dynamic = "force-dynamic";
 // POST → open spots (Dec 2026, lib/release-slot-ops): { releaseId, spots:
 //        { format, note?, count } } adds them · { releaseId, fill: { slotId,
 //        cardId } } puts a card in one · { releaseId, removeSpot: slotId }.
+// POST → { newRelease: { title, date? } } an empty release, a dated target.
 const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
 async function guard(id: string) {
@@ -42,6 +43,19 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const g = await guard(params.id); if ("res" in g) return g.res;
   const { db, sheet } = g;
   const b = await req.json().catch(() => ({} as any));
+  // an empty, dated release: a target to build toward (Dec 2026)
+  if (b.newRelease) {
+    const title = String(b.newRelease.title || "").trim().slice(0, 120);
+    if (!title) return NextResponse.json({ error: "Name the release" }, { status: 400 });
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.newRelease.date || "")) ? String(b.newRelease.date) : null;
+    const { data: cl } = await db.from("clients").select("company_id").eq("id", sheet.client_id).single();
+    const { data, error } = await db.from("releases").insert({
+      company_id: (cl as any)?.company_id || null, client_id: sheet.client_id, title, target_live_date: date,
+      model: null, status: "building", status_timestamps: { building: new Date().toISOString() },
+    } as never).select("id").single();
+    if (error || !data) return NextResponse.json({ error: error?.message || "Couldn't make the release" }, { status: 500 });
+    return NextResponse.json({ ok: true, releaseId: (data as any).id });
+  }
   if (b.spots || b.fill || b.removeSpot) {
     const { data: rel } = await db.from("releases").select("id, client_id, status, company_id").eq("id", String(b.releaseId || "")).maybeSingle();
     if (!rel || (rel as any).client_id !== sheet.client_id) return NextResponse.json({ error: "That release isn't this client's" }, { status: 400 });

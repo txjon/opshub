@@ -14,6 +14,7 @@ import { VerdictRow } from "@/components/LineSheetVerdicts";
 import { StudioImportPicker } from "@/components/StudioImportPicker";
 import { DesignFolder } from "@/components/studio/DesignFolder";
 import { PlannerOrderDialog } from "@/components/studio/PlannerOrderDialog";
+import { ReleaseCatalogAdd } from "@/components/studio/ReleaseCatalogAdd";
 
 // THE LINE SHEET BUILDER (mig 190, selection-first rework Oct 1; one list of
 // concepts + verdicts Nov 26 2026). Everything lands in Concepts; the
@@ -67,6 +68,10 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
   const [spotsFor, setSpotsFor] = useState<ViewRelease | null>(null);
   const [spotForm, setSpotForm] = useState({ count: 1, format: "", note: "" });
   const [fillFor, setFillFor] = useState<{ r: ViewRelease; spot: OpenSpot } | null>(null);
+  // "+ Add" on a release: what to add (catalog or open spots), then that screen
+  const [addFor, setAddFor] = useState<ViewRelease | null>(null);
+  const [catalogFor, setCatalogFor] = useState<ViewRelease | null>(null);
+  const [newRelOpen, setNewRelOpen] = useState<{ title: string; date: string } | null>(null);   // ⋯ New release
   const [newRel, setNewRel] = useState("");
   const loadRels = () => fetch(`/api/studio/line-sheets/${params.id}/releases`).then(r => r.json()).then(j => { if (Array.isArray(j.releases)) setRels(j.releases); }).catch(() => {});
   useEffect(() => { loadRels(); /* eslint-disable-next-line */ }, [params.id]);
@@ -546,6 +551,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
                 <div onClick={() => setMenuOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 40 }} />
                 <div role="menu" onClick={() => setMenuOpen(false)} style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 41, background: "#161616", border: `1px solid ${H.line}`, borderRadius: 10, padding: 5, minWidth: 220 }}>
                   {!sheet.archived_at && <button role="menuitem" onClick={() => fileIn.current?.click()} style={menuItem}>+ Add mockups</button>}
+                  {!sheet.archived_at && <button role="menuitem" onClick={() => setNewRelOpen({ title: "", date: "" })} title="An empty release with a target date, to build toward" style={menuItem}>New release…</button>}
                   {!sheet.archived_at && <button role="menuitem" onClick={() => setFromStudio(true)} title="Every file in this client's Studio: keep it, put it on the board, or trash it" style={menuItem}>Studio clean-up</button>}
                   {goN > 0 && <button role="menuitem" onClick={() => setSelected(goodToGo.map(i => i.id))} title="Select every Final card (then download, order…)" style={menuItem}>Select Final ({goN})</button>}
                   {!sheet.archived_at && (selected.length
@@ -580,7 +586,14 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         spots: sheet.archived_at ? undefined : {
           onSpot,
           onRemove: (r, spot) => { void spotCall(r.id, { removeSpot: spot.id }); },
-          onAdd: r => { setSpotForm({ count: 1, format: "", note: "" }); setSpotsFor(r); },
+          onAdd: r => setAddFor(r),
+          onRemoveLine: async (r, ln) => {
+            setBusy(true); setErr("");
+            try {
+              const j = await fetch(`/api/drops/${r.id}/slots?slotId=${encodeURIComponent(ln.id)}`, { method: "DELETE" }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
+              if (j.error) setErr(j.error); else await loadRels();
+            } finally { setBusy(false); }
+          },
         },
         onRename: (v, name) => { const it = raw.get(v.id); if (it && name !== (it.name || "")) patchItem({ id: v.id, name }).then(load); },
         footnote: v => {
@@ -714,6 +727,42 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
           </div>
         );
       })()}
+
+      {newRelOpen && (
+        <div onClick={e => { if (e.target === e.currentTarget && !busy) setNewRelOpen(null); }} style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div style={{ background: "#161616", border: `1px solid ${H.line}`, borderRadius: 18, width: "100%", maxWidth: 400, padding: "20px 22px" }}>
+            <div style={tag(H.faint, 10)}>{sheet.clients?.name}</div>
+            <div style={{ fontSize: 15, fontWeight: 900, textTransform: "uppercase", marginTop: 4 }}>New release</div>
+            <label style={{ ...lbl, marginTop: 14 }}>Name</label>
+            <input autoFocus value={newRelOpen.title} onChange={e => setNewRelOpen(x => x && { ...x, title: e.target.value })} placeholder="e.g. Spring 2027 Pre-Order" style={inp} />
+            <label style={{ ...lbl, marginTop: 12 }}>Target live date <span style={{ color: H.faint }}>(optional)</span></label>
+            <input type="date" value={newRelOpen.date} onChange={e => setNewRelOpen(x => x && { ...x, date: e.target.value })} style={inp} />
+            <div style={{ fontSize: 11, color: H.faint, marginTop: 8 }}>It shows on top of the board, empty, ready to fill. The client sees it too and can add to it.</div>
+            <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+              <button disabled={busy} onClick={() => setNewRelOpen(null)} style={{ ...ghostBtn, border: "none", color: H.faint }}>Cancel</button>
+              <button disabled={busy || !newRelOpen.title.trim()} onClick={async () => { if (await spotCall("", { newRelease: { title: newRelOpen.title.trim(), date: newRelOpen.date || null } })) setNewRelOpen(null); }}
+                style={{ ...primaryBtn, marginLeft: "auto", padding: "12px 22px", opacity: newRelOpen.title.trim() ? 1 : 0.5 }}>{busy ? "Making…" : "Make release"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {addFor && (
+        <div onClick={e => { if (e.target === e.currentTarget) setAddFor(null); }} style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div style={{ background: "#161616", border: `1px solid ${H.line}`, borderRadius: 18, width: "100%", maxWidth: 400, padding: "20px 22px" }}>
+            <div style={tag(H.faint, 10)}>{addFor.title}</div>
+            <div style={{ fontSize: 15, fontWeight: 900, textTransform: "uppercase", marginTop: 4, marginBottom: 14 }}>Add to the release</div>
+            <div style={{ display: "grid", gap: 8 }}>
+              <button onClick={() => { setCatalogFor(addFor); setAddFor(null); }} style={{ ...ghostBtn, padding: "14px 16px", textAlign: "left", fontSize: 12 }}>From the catalog<span style={{ display: "block", textTransform: "none", letterSpacing: 0, fontWeight: 500, color: H.faint, marginTop: 4 }}>Run a past piece back, or make variants of it</span></button>
+              <button onClick={() => { setSpotForm({ count: 1, format: "", note: "" }); setSpotsFor(addFor); setAddFor(null); }} style={{ ...ghostBtn, padding: "14px 16px", textAlign: "left", fontSize: 12 }}>Open spots<span style={{ display: "block", textTransform: "none", letterSpacing: 0, fontWeight: 500, color: H.faint, marginTop: 4 }}>Places to fill: 6 tees, 2 hoodies</span></button>
+            </div>
+            <div style={{ fontSize: 11, color: H.faint, marginTop: 12 }}>Cards from the board: select them, then Add to release.</div>
+            <div style={{ display: "flex", marginTop: 12 }}><button onClick={() => setAddFor(null)} style={{ ...ghostBtn, border: "none", color: H.faint, marginLeft: "auto" }}>Cancel</button></div>
+          </div>
+        </div>
+      )}
+      {catalogFor && <ReleaseCatalogAdd title={catalogFor.title} onClose={() => setCatalogFor(null)} onDone={() => { void loadRels(); }}
+        load={async () => { const j = await fetch(`/api/drops/${catalogFor.id}/slots`).then(r => r.json()); return ((j.rerunItems || []) as any[]).map(it => ({ id: it.id, name: it.name, thumbId: it.thumbId || null, qty: it.qty || null })); }}
+        add={async body => { const j = await fetch(`/api/drops/${catalogFor.id}/slots`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => ({ error: "That didn't save" })); return j.error || null; }} />}
 
       {spotsFor && (() => {
         const f = spotForm, n = Math.max(1, Math.min(24, f.count || 1)), kind = f.format.trim();

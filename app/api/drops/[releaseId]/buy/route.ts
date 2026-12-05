@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { logJobActivityServer } from "@/lib/notify-server";
-import { sumQtys, enteredSizes, productIdOfSlot, isCardLineId, isOpenLineId } from "@/lib/release-lanes";
+import { sumQtys, enteredSizes, productIdOfSlot, isCardLineId, isOpenLineId, variantSourceOf } from "@/lib/release-lanes";
 import { copyItemIntoJob } from "@/lib/reorder-cart";
 
 export const runtime = "nodejs";
@@ -113,6 +113,10 @@ export async function POST(req: NextRequest, { params }: { params: { releaseId: 
           .eq("release_slot_id", slot.id).order("created_at", { ascending: false }).limit(1);
         srcId = (prior as any)?.[0]?.id || null;
       }
+      // a variant's first buy starts from its source piece, art NOT approved
+      // (its change needs a proof); later buys inherit from the first
+      const freshVariant = !srcId && !!variantSourceOf(slot);
+      if (freshVariant) srcId = variantSourceOf(slot);
       let newItemId: string | null = null;
       if (srcId) {
         const { data: src } = await db.from("items").select("*").eq("id", srcId).single();
@@ -125,7 +129,7 @@ export async function POST(req: NextRequest, { params }: { params: { releaseId: 
             drive: { clientName: (release as any).clients?.name || "", projectTitle: `${(release as any).title} · Buy ${(priorBuys || 0) + 1}` },
           });
           if (newItemId) {
-            await db.from("items").update({ release_slot_id: slot.id, notes: slot.line_notes || null }).eq("id", newItemId);
+            await db.from("items").update({ release_slot_id: slot.id, notes: freshVariant ? (slot.line_notes ? `Variant: ${slot.line_notes}` : "Variant") : slot.line_notes || null, ...(freshVariant ? { artwork_status: "not_started" } : {}) } as never).eq("id", newItemId);
           }
         }
       }

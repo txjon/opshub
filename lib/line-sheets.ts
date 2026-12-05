@@ -169,7 +169,12 @@ export async function clientSheetView(db: Db, sheet: { id: string; current_versi
 export const OPEN_RELEASE = ["building", "ready", "live", "closed"];
 export type BoardRelease = { id: string; title: string; status: string; target_live_date: string | null; cardIds: string[]; lineup: BoardLine[] };
 // one place on a release's lineup, as the board shows it: a card, or an open spot
-export type BoardLine = { cardId: string } | { open: { id: string; format: string; note: string | null } };
+export type BoardLine = { cardId: string } | { open: { id: string; format: string; note: string | null } }
+  | { line: ReleaseLine };
+// any other line on the release (Dec 2026): a catalog re-run, a variant, a
+// piece already in production, a Studio idea. Shown on the board, managed on
+// the release (the Schedule / /drops).
+export type ReleaseLine = { id: string; name: string; kind: "rerun" | "variant" | "made" | "idea"; note: string | null; thumb: string | null };
 export async function boardReleases(db: Db, clientId: string): Promise<BoardRelease[]> {
   const { data: rels } = await db.from("releases").select("id, title, status, target_live_date, created_at")
     .eq("client_id", clientId).in("status", OPEN_RELEASE).order("created_at", { ascending: false });
@@ -177,12 +182,36 @@ export async function boardReleases(db: Db, clientId: string): Promise<BoardRele
   const onIt: Record<string, string[]> = {};
   const lineup: Record<string, BoardLine[]> = {};
   if (ids.length) {
-    // its board cards and open spots, in lineup order (other lanes are /drops')
-    const { data: slots } = await db.from("release_slots").select("id, release_id, line_id, line_sheet_item_id, format, line_notes, sort_order")
-      .in("release_id", ids).or('line_sheet_item_id.not.is.null,line_id.like."open:*"').order("sort_order").range(0, 4999);
-    for (const x of (slots || []) as any[]) {
-      if (x.line_sheet_item_id) { (onIt[x.release_id] ||= []).push(x.line_sheet_item_id); (lineup[x.release_id] ||= []).push({ cardId: x.line_sheet_item_id }); }
-      else (lineup[x.release_id] ||= []).push({ open: { id: x.id, format: x.format || "Open", note: x.line_notes || null } });
+    // every line, in lineup order: board cards, open spots, and the rest
+    const { data: slots } = await db.from("release_slots").select("id, release_id, line_id, item_id, brief_id, line_sheet_item_id, format, line_notes, sort_order, items!release_slots_item_id_fkey(name)")
+      .in("release_id", ids).order("sort_order").range(0, 4999);
+    const all = (slots || []) as any[];
+    // a made line's face: its item's newest mockup / proof / print file (a variant: its source's)
+    const srcOf = (x: any): string | null => String(x.line_id || "").startsWith("variant:") ? String(x.line_id).split(":")[1] || null : x.item_id || null;
+    const itemIds = Array.from(new Set(all.filter(x => !x.line_sheet_item_id).map(srcOf).filter(Boolean))) as string[];
+    const face: Record<string, string> = {};
+    const srcName: Record<string, string> = {};
+    if (itemIds.length) {
+      const [{ data: files }, { data: named }] = await Promise.all([
+        db.from("item_files").select("item_id, stage, drive_file_id").in("item_id", itemIds).in("stage", ["mockup", "proof", "print_ready"])
+          .is("superseded_at", null).not("drive_file_id", "is", null).order("created_at", { ascending: false }).range(0, 4999),
+        db.from("items").select("id, name").in("id", itemIds),
+      ]);
+      const rank: Record<string, number> = { mockup: 3, proof: 2, print_ready: 1 }, best: Record<string, number> = {};
+      for (const f of (files || []) as any[]) if ((rank[f.stage] || 0) > (best[f.item_id] || 0)) { best[f.item_id] = rank[f.stage]; face[f.item_id] = f.drive_file_id; }
+      for (const it of (named || []) as any[]) srcName[it.id] = it.name;
+    }
+    for (const x of all) {
+      const l = String(x.line_id || "");
+      if (x.line_sheet_item_id) { (onIt[x.release_id] ||= []).push(x.line_sheet_item_id); (lineup[x.release_id] ||= []).push({ cardId: x.line_sheet_item_id }); continue; }
+      if (l.startsWith("open:")) { (lineup[x.release_id] ||= []).push({ open: { id: x.id, format: x.format || "Open", note: x.line_notes || null } }); continue; }
+      const kind: ReleaseLine["kind"] = l.startsWith("variant:") ? "variant" : l.startsWith("rerun:") ? "rerun" : x.item_id ? "made" : "idea";
+      const src = srcOf(x);
+      (lineup[x.release_id] ||= []).push({ line: {
+        id: x.id, name: x.format || x.items?.name || (src && srcName[src]) || "Item", kind,
+        note: kind === "variant" ? [src && srcName[src] ? `variant of ${srcName[src]}` : "", x.line_notes || ""].filter(Boolean).join(" · ") || null : x.line_notes || null,
+        thumb: src ? face[src] || null : null,
+      } });
     }
   }
   return ((rels || []) as any[]).map(r => ({ id: r.id, title: r.title, status: r.status, target_live_date: r.target_live_date || null, cardIds: onIt[r.id] || [], lineup: lineup[r.id] || [] }));

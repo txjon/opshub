@@ -71,7 +71,9 @@ export default function DropsBoard() {
       }
       // Item-sourced lines (pipeline/re-run) have no brief — their face is
       // the item's newest mockup/proof/print-ready (the hub items rule).
-      const itemIds = Array.from(new Set((slots || []).map((s: any) => s.item_id).filter(Boolean)));
+      // a variant (line_id variant:{source}:…) wears its source piece's face
+      const variantSrc = (s: any) => typeof s.line_id === "string" && s.line_id.startsWith("variant:") ? s.line_id.split(":")[1] : null;
+      const itemIds = Array.from(new Set((slots || []).flatMap((s: any) => [s.item_id, variantSrc(s)]).filter(Boolean)));
       if (itemIds.length) {
         const { data: ifiles } = await supabase.from("item_files")
           .select("item_id, stage, drive_file_id, created_at")
@@ -347,7 +349,7 @@ export default function DropsBoard() {
                   const lu = lineUnits(s, s.items, cut);
                   const st = lineState(s, s.items, { releaseCut: cut, briefState: s.art_briefs?.state, cardVerdict: s._card?.verdict });
                   const meta = LINE_LABELS.internal[st];
-                  const face = s._card?.thumb || thumbs[s.brief_id] || itemThumbs[s.item_id];
+                  const face = s._card?.thumb || thumbs[s.brief_id] || itemThumbs[s.item_id] || (typeof s.line_id === "string" && s.line_id.startsWith("variant:") ? itemThumbs[s.line_id.split(":")[1]] : null);
                   return (
                     <div key={s.id} style={{ display: "flex", gap: 12, alignItems: "center", padding: "9px 0", borderBottom: `1px solid ${H.line}`, flexWrap: "wrap" }}>
                       <span style={{ width: 40, height: 40, background: "#fff", borderRadius: 8, overflow: "hidden", flexShrink: 0, display: "inline-flex" }}>

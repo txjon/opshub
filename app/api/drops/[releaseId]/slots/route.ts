@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { addSlot, removeSlot, patchSlot, isSlotOpFail } from "@/lib/release-slot-ops";
-import { hasRun } from "@/lib/run-gate";
+import { releaseItemCandidates } from "@/lib/release-catalog";
 import { publishedImageIds, publishedFace } from "@/lib/line-sheets";
 
 export const runtime = "nodejs";
@@ -23,7 +23,6 @@ function admin() {
   return createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 }
 
-const ACTIVE_HIDDEN = ["complete", "archived", "cancelled", "on_hold"];
 
 async function ctxOf(releaseId: string) {
   const supabase = await createClient();
@@ -81,43 +80,10 @@ export async function GET(_req: NextRequest, { params }: { params: { releaseId: 
       }
     }
 
-    // Items: pipeline (active jobs) vs catalog re-runs (has actually run;
-    // name|sku dedupe, newest instance wins — the hub catalog rule).
-    const { data: items } = await db.from("items")
-      .select("id, name, blank_sku, pipeline_stage, created_at, jobs!inner(client_id, phase), buy_sheet_lines(size, qty_ordered)")
-      .eq("jobs.client_id", clientId);
-    const qtyOf = (it: any) => (it.buy_sheet_lines || []).reduce((a: number, l: any) => a + (Number(l.qty_ordered) || 0), 0);
-    const itemRows = (items || []) as any[];
-    const pipeItems = itemRows
-      .filter((it: any) => !ACTIVE_HIDDEN.includes(String(it.jobs?.phase || "")) && !slottedItems.has(it.id))
-      .map((it: any) => ({ id: it.id, name: it.name, qty: qtyOf(it), thumbId: null as string | null }));
-    const activeIds = new Set(pipeItems.map((it: any) => it.id));
-    // Item thumbs (pipeline + re-run lanes were rendering blank — Sep 17):
-    // newest non-superseded mockup > proof > print_ready, the hub items rule.
-    const itemThumbs: Record<string, string> = {};
-    if (itemRows.length) {
-      const { data: ifiles } = await db.from("item_files")
-        .select("item_id, stage, drive_file_id, created_at")
-        .in("item_id", itemRows.map((it: any) => it.id))
-        .in("stage", ["mockup", "proof", "print_ready"])
-        .is("superseded_at", null)
-        .not("drive_file_id", "is", null)
-        .order("created_at", { ascending: false });
-      const rank: Record<string, number> = { mockup: 3, proof: 2, print_ready: 1 };
-      const best: Record<string, number> = {};
-      for (const f of (ifiles || []) as any[]) {
-        const rk = rank[f.stage] || 0;
-        if (rk > (best[f.item_id] || 0)) { best[f.item_id] = rk; itemThumbs[f.item_id] = f.drive_file_id; }
-      }
-      for (const it of pipeItems) it.thumbId = itemThumbs[it.id] || null;
-    }
-    const byKey = new Map<string, any>();
-    for (const it of [...itemRows].sort((a: any, b: any) => String(b.created_at || "").localeCompare(String(a.created_at || "")))) {
-      if (activeIds.has(it.id) || slottedItems.has(it.id)) continue;
-      if (!hasRun(it.jobs?.phase, it.pipeline_stage)) continue;
-      const key = `${(it.name || "").trim().toLowerCase()}|${(it.blank_sku || "").trim().toLowerCase()}`;
-      if (!byKey.has(key)) byKey.set(key, { id: it.id, name: it.name, qty: qtyOf(it), thumbId: itemThumbs[it.id] || null });
-    }
+    // Items: pipeline (active jobs) vs catalog re-runs (lib/release-catalog,
+    // shared with the hub's picker)
+    const { pipeItems, rerunItems } = await releaseItemCandidates(db, clientId, slottedItems);
+
     // Product lane (Phase 5): un-produced catalog mockups — ready products
     // with no born item and no open slot on a non-cut release.
     const { data: prods } = await db.from("products")
@@ -137,12 +103,12 @@ export async function GET(_req: NextRequest, { params }: { params: { releaseId: 
         .map((p: any) => ({ id: p.id, title: p.title, format: p.format || null, thumbId: p.spec?.mockup_drive_file_id || null }));
     }
 
-    // Board cards (mig 217): As is or Change, published, not on this release.
+    // Board cards (mig 217): any but Passed (Dec 2026), published, not on this release.
     // A card can be on other releases too. Name order = the board's numbers.
     const { data: cardRows } = await db.from("line_sheet_items")
       .select("id, sheet_id, name, item_no, images, client_verdict, dropped, added_in, line_sheets!inner(client_id, archived_at)")
       .eq("line_sheets.client_id", clientId).is("line_sheets.archived_at", null)
-      .eq("dropped", false).not("added_in", "is", null).in("client_verdict", ["asis", "change"])
+      .eq("dropped", false).not("added_in", "is", null).or("client_verdict.is.null,client_verdict.neq.pass")
       .order("item_no", { ascending: true });
     // only cards with art he has been shown (lib/line-sheets publishedFace)
     const pub: Record<string, Set<string>> = {};
@@ -155,7 +121,7 @@ export async function GET(_req: NextRequest, { params }: { params: { releaseId: 
       cards,
       briefs: briefCands.map((b: any) => ({ id: b.id, title: b.title, state: b.state, thumbId: thumbs[b.id] || null })),
       pipeItems,
-      rerunItems: Array.from(byKey.values()),
+      rerunItems,
       products: productCands,
     });
   } catch (e: any) {

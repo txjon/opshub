@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useNoPageZoom } from "@/lib/useNoPageZoom";
-import { LineSheetView, LS as C, type SaveBody, type ViewItem } from "@/components/LineSheetView";
+import { LineSheetView, LS as C, type SaveBody, type ViewItem, type ViewRelease } from "@/components/LineSheetView";
+import { ReleaseCatalogAdd } from "@/components/studio/ReleaseCatalogAdd";
 import { ReleaseSchedule } from "../_shared/ReleaseSchedule";
 import { PlannerShare } from "@/components/PlannerShare";
 
@@ -24,6 +25,7 @@ export default function LineSheetTab({ params }: { params: { token: string } }) 
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState(false);       // couldn't load (not the same as "no line sheet")
   const [schedKey, setSchedKey] = useState(0);       // bumped when the board adds to a release
+  const [catalogFor, setCatalogFor] = useState<ViewRelease | null>(null);   // "+ Add" on a release: his catalog
   const [shared, setShared] = useState<"change" | "concepts" | null>(null);   // just shared: where it landed
   const reloadAfter = useRef(false);                 // an add landed: reload once the write queue is empty
   useNoPageZoom();                                                // app feel: the page doesn't pinch; the viewer does
@@ -68,7 +70,7 @@ export default function LineSheetTab({ params }: { params: { token: string } }) 
   return (
     <div style={{ maxWidth: 1100, margin: "0 auto", padding: "26px 18px 90px" }}>
       <LineSheetView items={items} stamp={data} save={save} onSettled={failed => { if (failed || reloadAfter.current) { reloadAfter.current = false; load(); setSchedKey(k => k + 1); } }} stickyTop={52}
-        releases={releases} addToRelease={{ add: addToRelease, addable: releases.filter(r => r.status === "building").map(r => r.id) }} head={<>
+        releases={releases} addToRelease={{ add: addToRelease, addable: releases.filter(r => r.status === "building").map(r => r.id) }} addLines={r => setCatalogFor(r)} head={<>
         {/* no name of its own (Jon, Nov 27): it's his planner */}
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <h1 style={{ flex: 1, fontSize: "clamp(26px,4.5vw,40px)", fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.02em", margin: 0, fontFamily: C.font, color: C.text }}>Planner</h1>
@@ -86,6 +88,9 @@ export default function LineSheetTab({ params }: { params: { token: string } }) 
       </>} />
       <div style={{ borderTop: `1px solid ${C.line}`, marginTop: 48, paddingTop: 36 }}>
         <ReleaseSchedule embedded reloadKey={schedKey} onChanged={load} />
+        {catalogFor && <ReleaseCatalogAdd title={catalogFor.title} onClose={() => setCatalogFor(null)} onDone={() => { load(); setSchedKey(k => k + 1); }}
+          load={async () => { const j = await fetch(`/api/portal/client/${token}/releases/${catalogFor.id}/slots`).then(r => r.json()); return ((j.rerunItems || []) as any[]).map(it => ({ id: it.id, name: it.name, thumbId: it.thumbId || null, qty: it.qty || null })); }}
+          add={async body => { const r = await fetch(`/api/portal/client/${token}/releases/${catalogFor.id}/slots`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null); const j = r ? await r.json().catch(() => ({})) : { error: "That didn't save. Check your connection." }; return j?.error || null; }} />}
       </div>
     </div>
   );

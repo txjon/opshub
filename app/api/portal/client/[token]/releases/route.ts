@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { isRerunLineId, isProductLineId, isCardLineId, isOpenLineId, briefApproved } from "@/lib/release-lanes";
+import { isRerunLineId, isProductLineId, isCardLineId, isOpenLineId, briefApproved, variantSourceOf } from "@/lib/release-lanes";
 import { hubClientLookup } from "@/lib/hub-client";
 import { clientSheetView, clientBoard, publishedImageIds, publishedFace } from "@/lib/line-sheets";
 
@@ -63,12 +63,13 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
           itemId: s.item_id || null,
           rerun: isRerunLineId(s.line_id),
           product: isProductLineId(s.line_id),
-          open: isOpenLineId(s.line_id),   // an open spot: format = what goes there, notes = his idea
+          open: isOpenLineId(s.line_id),
+          variantOf: variantSourceOf({ line_id: s.line_id }),   // a variant: the catalog piece it starts from   // an open spot: format = what goes there, notes = his idea
           ideaTitle: s.art_briefs?.title || null,
           briefState: s.art_briefs?.state || null,
           // item-sourced lines are real by definition — always ready
           // (pipeline: the run exists; re-run: the design + proofs exist)
-          ideaApproved: s.item_id ? true : card ? card.client_verdict === "asis" && !card.dropped : briefApproved(s.art_briefs?.state),
+          ideaApproved: s.item_id || variantSourceOf({ line_id: s.line_id }) ? true : card ? card.client_verdict === "asis" && !card.dropped : briefApproved(s.art_briefs?.state),
         });
       }
     }

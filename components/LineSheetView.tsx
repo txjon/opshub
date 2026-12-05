@@ -57,13 +57,15 @@ const GROUPS: { id: Group; name: string; hint?: string }[] = [
 // A release as the planner sees it (lib/line-sheets boardReleases). lineup =
 // its cards and open spots in order (the release sections at the top).
 export type OpenSpot = { id: string; format: string; note: string | null };
-export type ViewRelease = { id: string; title: string; status: string; target_live_date: string | null; cardIds: string[]; lineup?: ({ cardId: string } | { open: OpenSpot })[] };
+export type ViewRelease = { id: string; title: string; status: string; target_live_date: string | null; cardIds: string[]; lineup?: ({ cardId: string } | { open: OpenSpot } | { line: ReleaseLineView })[] };
+// any other line on a release: a catalog re-run, a variant, a piece in production, a Studio idea
+export type ReleaseLineView = { id: string; name: string; kind: "rerun" | "variant" | "made" | "idea"; note: string | null; thumb: string | null };
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const day = (d: string | null) => { const m = d && /^(\d{4})-(\d{2})-(\d{2})/.exec(d); return m ? `${MON[+m[2] - 1]} ${+m[3]}` : ""; };
 // two releases can share a name (FOG has two "12-2026 Pre-Order"): the date tells them apart
 const relLabel = (r: ViewRelease, all: ViewRelease[]) => all.some(o => o.id !== r.id && o.title.trim().toLowerCase() === r.title.trim().toLowerCase()) && r.target_live_date ? `${r.title} · ${day(r.target_live_date)}` : r.title;
 
-export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, stickyTop = 0, readOnly, staff, releases = [], addToRelease }: {
+export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, stickyTop = 0, readOnly, staff, releases = [], addToRelease, addLines }: {
   items: ViewItem[];
   stamp: unknown;                              // changes on every fresh load (the parent's data object)
   head: React.ReactNode;                       // title, version line, note (each seat its own)
@@ -78,6 +80,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   // and the seat reloads in onSettled. `addable` = the ids it can add to.
   releases?: ViewRelease[];
   addToRelease?: { add: (it: ViewItem, releaseId: string | null) => Promise<true | string>; addable: string[] };
+  // the client's "+ Add" on a release he can still change: from his catalog (Dec 2026)
+  addLines?: (r: ViewRelease) => void;
   staff?: {
     selected: string[];
     onSelect: (id: string, shift: boolean) => void;
@@ -94,7 +98,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     spots?: {
       onSpot: (r: ViewRelease, spot: OpenSpot) => void;
       onRemove: (r: ViewRelease, spot: OpenSpot) => void;
-      onAdd: (r: ViewRelease) => void;
+      onAdd: (r: ViewRelease) => void;                         // "+ Add": from the catalog, or open spots
+      onRemoveLine: (r: ViewRelease, line: ReleaseLineView) => void;
     };
   };
 }) {
@@ -413,14 +418,16 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   const groups = GROUPS.map(g => ({ ...g, list: byGroup[g.id], n: byGroup[g.id].length })).filter(g => g.n);
   // each release = a section on top and a filter chip: its cards on this
   // board and its open spots, in lineup order. HPD sees every open release
-  // (to add spots); the client, those with something on them.
+  // (to add spots); the client, those with something on them or that he can
+  // still add to (an empty dated target).
   const relChips = releases.map(r => {
     const lineup = r.lineup || r.cardIds.map(cardId => ({ cardId }));
-    const entries = lineup.map(l => "open" in l ? { open: l.open } : { it: items.find(i => i.id === l.cardId) }).filter(e => "open" in e || e.it) as ({ open: OpenSpot } | { it: ViewItem })[];
+    const entries = lineup.map(l => "open" in l ? { open: l.open } : "line" in l ? { line: l.line } : { it: items.find(i => i.id === l.cardId) })
+      .filter(e => !("it" in e) || e.it) as ({ open: OpenSpot } | { line: ReleaseLineView } | { it: ViewItem })[];
     const list = entries.flatMap(e => "it" in e ? [e.it] : []);
-    const spots = entries.length - list.length;
+    const spots = entries.filter(e => "open" in e).length;
     return { id: `rel:${r.id}`, name: relLabel(r, releases), r, entries, list, spots };
-  }).filter(x => x.entries.length || staff?.spots);
+  }).filter(x => x.entries.length || staff?.spots || (addLines && addToRelease?.addable.includes(x.r.id)));
   const active = filter && (groups.some(g => g.id === filter) || relChips.some(x => x.id === filter)) ? filter : null;
   const activeRel = relChips.find(x => x.id === active) || null;
   // a hole in the lineup: what goes there, his idea if there is one
@@ -436,17 +443,34 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         style={{ position: "absolute", top: 6, right: 6, width: 22, height: 22, borderRadius: 999, border: "none", background: "rgba(255,255,255,.12)", color: C.text, fontSize: 13, cursor: "pointer", lineHeight: 1 }}>×</button>}
     </div>
   );
+  // a line that isn't a board card: a catalog re-run, a variant, a piece
+  // already made. Its picture, name and one quiet line; managed on the release.
+  const KIND: Record<ReleaseLineView["kind"], string> = { rerun: "Run it back", variant: "New variant", made: "In production", idea: "From the Studio" };
+  const lineTile = (x: typeof relChips[number], ln: ReleaseLineView) => (
+    <div key={ln.id} style={{ position: "relative", display: "flex", flexDirection: "column", background: tiles ? "transparent" : C.panel, border: tiles ? "none" : `1px solid ${C.line2}`, borderRadius: tiles ? 10 : 14, overflow: "hidden" }}>
+      <span style={{ display: "block", aspectRatio: "1", background: "#fff", borderRadius: tiles ? 10 : 0, overflow: "hidden" }}>
+        {ln.thumb && <img src={thumbUrl(ln.thumb, 500)} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
+      </span>
+      <div style={{ padding: tiles ? "5px 2px 0" : "12px 14px 14px" }}>
+        <div style={{ fontSize: tiles ? 10.5 : 14, fontWeight: 900, textTransform: "uppercase", lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: tiles ? "nowrap" : "normal" }}>{ln.name}</div>
+        <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: ln.kind === "variant" || ln.kind === "rerun" ? C.green : C.blue, marginTop: 5 }}>{KIND[ln.kind]}</div>
+        {ln.note && !tiles && <div style={{ fontSize: 11.5, color: C.dim, marginTop: 4, lineHeight: 1.4 }}>{ln.note}</div>}
+      </div>
+      {staff?.spots && !readOnly && <button onClick={() => staff.spots!.onRemoveLine(x.r, ln)} aria-label={`Take ${ln.name} off the release`} title="Take it off the release"
+        style={{ position: "absolute", top: 6, right: 6, width: 22, height: 22, borderRadius: 999, border: "none", background: "rgba(10,10,10,.75)", color: "#fff", fontSize: 13, cursor: "pointer", lineHeight: 1 }}>×</button>}
+    </div>
+  );
   const relSection = (x: typeof relChips[number]) => (
     <section key={x.id} style={{ marginTop: 30 }}>
       <h2 style={{ fontSize: 16, fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.02em", margin: 0, color: C.text }}>{x.name}</h2>
       <div style={{ fontSize: 11.5, color: C.faint, marginTop: 4 }}>
-        {[x.r.target_live_date ? `live ${day(x.r.target_live_date)}` : "", x.spots ? `${x.list.length} of ${x.entries.length} filled` : `${x.list.length} piece${x.list.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
+        {[x.r.target_live_date ? `live ${day(x.r.target_live_date)}` : "", x.spots ? `${x.entries.length - x.spots} of ${x.entries.length} filled` : `${x.entries.length} piece${x.entries.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
         {x.spots > 0 && <span style={{ color: C.amber }}> · {x.spots} open</span>}
       </div>
       <div style={grid}>
-        {x.entries.map(e => "open" in e ? spotTile(x, e.open) : card(e.it))}
-        {staff?.spots && !readOnly && (
-          <button onClick={() => staff.spots!.onAdd(x.r)} style={{ aspectRatio: "1", width: "100%", border: `2px dashed ${C.line2}`, borderRadius: tiles ? 10 : 14, background: "transparent", color: C.faint, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", cursor: "pointer" }}>+ Open spot</button>
+        {x.entries.map(e => "open" in e ? spotTile(x, e.open) : "line" in e ? lineTile(x, e.line) : card(e.it))}
+        {!readOnly && (staff?.spots || (addLines && addToRelease?.addable.includes(x.r.id))) && (
+          <button onClick={() => staff?.spots ? staff.spots.onAdd(x.r) : addLines!(x.r)} style={{ aspectRatio: "1", width: "100%", border: `2px dashed ${C.line2}`, borderRadius: tiles ? 10 : 14, background: "transparent", color: C.faint, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", cursor: "pointer" }}>+ Add</button>
         )}
       </div>
     </section>
@@ -494,7 +518,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       <div className="lsx-anchor" />
       {(groups.length > 1 || relChips.length > 0) && (
         <nav className="lsx-filters" aria-label="Groups">
-          <div className="lsx-chips">{[{ id: null as string | null, name: "All", n: items.length }, ...relChips.map(x => ({ id: x.id, name: x.name, n: x.list.length })), ...groups].map(g => (
+          <div className="lsx-chips">{[{ id: null as string | null, name: "All", n: items.length }, ...relChips.map(x => ({ id: x.id, name: x.name, n: x.entries.length - x.spots })), ...groups].map(g => (
             <button key={g.id ?? "all"} onClick={() => choose(g.id)} aria-pressed={active === g.id}
               style={{ flex: "none", background: "none", border: "none", borderBottom: `2px solid ${active === g.id ? C.text : "transparent"}`, padding: "10px 0 8px", cursor: "pointer", fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: active === g.id ? C.text : C.faint, whiteSpace: "nowrap" }}>
               {g.name}<span style={{ fontFamily: C.mono, fontWeight: 600, letterSpacing: 0, marginLeft: 5, color: C.faint }}>{g.n}</span>
