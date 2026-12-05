@@ -228,7 +228,7 @@ export function ReleaseSchedule({ embedded, reloadKey, onChanged }: { embedded?:
       <div style={{ display: "flex", justifyContent: "center", marginBottom: 34 }}>
         <button onClick={() => createDrop()} disabled={busy}
           style={{ background: "#fff", color: C.bg, border: "none", borderRadius: 999, padding: "13px 26px", fontSize: 11.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", opacity: busy ? 0.6 : 1, fontFamily: C.font }}>
-          + Build your next release
+          + Add Event
         </button>
       </div>
 
