@@ -37,6 +37,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
     if (body.target_live_date !== undefined) {
       updates.target_live_date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.target_live_date || "")) ? body.target_live_date : null;
     }
+    // the window closes (optional): never before it opens
+    if (body.window_close_date !== undefined) {
+      const v = /^\d{4}-\d{2}-\d{2}$/.test(String(body.window_close_date || "")) ? String(body.window_close_date) : null;
+      const opens = updates.target_live_date !== undefined ? updates.target_live_date : (release as any).target_live_date;
+      if (v && opens && v < opens) return NextResponse.json({ error: "It can't close before it opens" }, { status: 400 });
+      updates.window_close_date = v;
+    }
     if (["preorder", "stock"].includes(body.model)) updates.model = body.model;
 
     if (body.submit === true) {

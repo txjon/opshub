@@ -26,7 +26,7 @@ const TONE: Record<LineTone, string> = { green: C.green, amber: C.amber, blue: C
 // what happens next. No chips, no counters, no logistics.
 const healthLine = (d: any): { text: string; color: string } => {
   switch (d.status) {
-    case "building": return { text: "Yours to build. Send it over when the lineup\u2019s ready.", color: C.amber };
+    case "building": return { text: "Not final", color: C.amber };
     case "ready": return { text: "With us. We\u2019re costing and scheduling it.", color: C.blue };
     case "live": return { text: d.window_close_date ? `Selling now. Closes ${fmtDate(d.window_close_date)}.` : "Selling now.", color: "#fd3aa3" };
     case "closed": return { text: "Closed.", color: C.faint };
@@ -197,7 +197,7 @@ export function ReleaseSchedule({ embedded, reloadKey, onChanged }: { embedded?:
     <div style={{ paddingTop: "clamp(8px, 3vw, 28px)" }}>
       <style dangerouslySetInnerHTML={{ __html: `
         .dx-back{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:120;display:flex;align-items:flex-start;justify-content:center;padding:24px 12px;overflow-y:auto}
-        .dx-sheet{background:${C.card};border:1px solid ${C.border};border-radius:20px;max-width:680px;width:100%;overflow:hidden}
+        .dx-sheet{background:${C.card};border:1px solid ${C.border};border-radius:18px;max-width:760px;width:100%;overflow:hidden}
         .dx-handle{display:none}
         @media(max-width:640px){
           .dx-back{align-items:flex-end;padding:0;overflow-y:hidden}
@@ -318,7 +318,7 @@ function SlotSpecEdit({ slot, suggested, retailOnly, onSave }: { slot: any; sugg
   const [retail, setRetail] = useState<string>(slot.retail != null ? String(slot.retail) : "");
   const dotted: any = { background: "transparent", border: "none", borderBottom: `1px dashed ${C.faint}`, color: C.text, fontFamily: C.mono, fontSize: 11, outline: "none", padding: "2px 1px" };
   return (
-    <span style={{ display: "inline-flex", gap: 10, alignItems: "baseline", width: "100%", paddingLeft: 52 }}>
+    <span style={{ display: "flex", gap: 10, alignItems: "baseline", width: "100%", marginTop: 4 }}>
       {!retailOnly && <input value={format} onChange={e => setFormat(e.target.value)} placeholder="Tee, Hoodie…"
         onBlur={() => { if ((format.trim() || null) !== (slot.format || null)) onSave({ format: format.trim() }); }}
         style={{ ...dotted, width: 110 }} />}
@@ -430,140 +430,136 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
     <div className="dx-back">{/* hard exit only — × closes, backdrop does not */}
       <div className="dx-sheet">
         <div className="dx-handle" />
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, padding: "16px 20px 6px" }}>
-          <div style={{ minWidth: 0 }}>
-            <input defaultValue={drop.title}
-              onBlur={e => { const v = e.target.value.trim(); if (v && v !== drop.title) call("PATCH", "", { title: v }).then(ok => ok && onChanged(drop.id)); }}
-              style={{ fontSize: 18, fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.01em", lineHeight: 1.2, background: "transparent", border: "none", outline: "none", color: C.text, width: "100%", fontFamily: C.font, padding: 0 }} />
-            <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 4, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 12, fontWeight: 700, color: h.color }}>{h.text}</span>
-              {["closed", "cut", "done"].includes(drop.status) && soldValue.total > 0 ? (
-                <span style={{ fontSize: 10.5, fontFamily: C.mono, color: C.green, fontWeight: 700 }}>
-                  ${Math.round(soldValue.total).toLocaleString()} sold{soldValue.gaps > 0 ? ` \u00b7 ${soldValue.gaps} line${soldValue.gaps === 1 ? "" : "s"} unpriced` : ""}
-                </span>
-              ) : dropValue.total > 0 && (
-                <span style={{ fontSize: 10.5, fontFamily: C.mono, color: C.muted }}>
-                  ~${Math.round(dropValue.total).toLocaleString()} at retail{dropValue.gaps > 0 ? ` \u00b7 ${dropValue.gaps} line${dropValue.gaps === 1 ? "" : "s"} not counted` : ""}
-                </span>
-              )}
-              {building ? (
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-                  <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: C.faint }}>Target live</span>
-                  <input type="date" defaultValue={drop.target_live_date || ""}
-                    onBlur={e => { if (e.target.value !== (drop.target_live_date || "")) call("PATCH", "", { target_live_date: e.target.value || null }).then(ok => ok && onChanged(drop.id)); }}
-                    style={{ padding: "7px 9px", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, outline: "none", color: C.text, fontFamily: C.font, fontSize: 11.5, colorScheme: "dark" }} />
-                </label>
-              ) : drop.target_live_date ? (
-                <span style={{ fontSize: 10.5, fontFamily: C.mono, color: C.faint }}>target live {fmtDate(drop.target_live_date)}</span>
-              ) : null}
+        {/* ── Header (Dec 2026, the Planner's look): name, where it stands,
+            the two dates that matter. ── */}
+        <div style={{ padding: "18px 22px 0" }}>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: h.color }}>{h.text}</div>
+              <input defaultValue={drop.title} readOnly={!building} aria-label="Name"
+                onBlur={e => { const v = e.target.value.trim(); if (v && v !== drop.title) call("PATCH", "", { title: v }).then(ok => ok && onChanged(drop.id)); }}
+                style={{ display: "block", marginTop: 4, fontSize: 22, fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.01em", lineHeight: 1.15, background: "transparent", border: "none", borderBottom: building ? `1px dashed ${C.faint}` : "none", outline: "none", color: C.text, width: "100%", fontFamily: C.font, padding: "0 0 2px" }} />
             </div>
+            <button onClick={onClose} aria-label="Close" style={{ background: "none", border: "none", color: C.muted, fontSize: 26, cursor: "pointer", lineHeight: 1, flexShrink: 0, padding: 0 }}>×</button>
           </div>
-          <button onClick={onClose} aria-label="Close" style={{ background: "none", border: "none", color: C.muted, fontSize: 26, cursor: "pointer", lineHeight: 1, flexShrink: 0 }}>×</button>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 16 }}>
+            {([["target_live_date", "Opens", false], ["window_close_date", "Closes", true]] as const).map(([key, label, optional]) => (
+              <label key={key} style={{ display: "block", minWidth: 0 }}>
+                <span style={{ display: "block", fontSize: 9.5, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: C.faint, marginBottom: 6 }}>{label}{optional && <span style={{ fontWeight: 600, letterSpacing: 0, textTransform: "none" }}> (optional)</span>}</span>
+                {building ? (
+                  <input type="date" defaultValue={drop[key] || ""} key={drop[key] || "none"}
+                    min={key === "window_close_date" ? drop.target_live_date || undefined : undefined}
+                    onBlur={e => { if (e.target.value !== (drop[key] || "")) call("PATCH", "", { [key]: e.target.value || null }).then(ok => ok && onChanged(drop.id)); }}
+                    style={{ width: "100%", boxSizing: "border-box", height: 44, padding: "0 12px", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, outline: "none", color: C.text, fontFamily: C.font, fontSize: 14, colorScheme: "dark" }} />
+                ) : (
+                  <span style={{ display: "block", fontSize: 15, fontWeight: 800 }}>{drop[key] ? fmtDate(drop[key]) : <span style={{ color: C.faint }}>Not set</span>}</span>
+                )}
+              </label>
+            ))}
+          </div>
+          {building && suggested && suggested !== drop.target_live_date && (
+            <button onClick={async () => { if (await call("PATCH", "", { target_live_date: suggested })) onChanged(drop.id); }}
+              style={{ marginTop: 8, background: "none", border: "none", padding: 0, color: C.muted, fontSize: 11.5, cursor: "pointer", fontFamily: C.font, textAlign: "left" }}>
+              Open it <b style={{ color: C.text, borderBottom: `1px dotted ${C.faint}` }}>{fmtDate(suggested)}</b>? Your last landing + {CHAIN_DEFAULTS.webPrepDays} days to prep.
+            </button>
+          )}
+          {(["closed", "cut", "done"].includes(drop.status) && soldValue.total > 0) ? (
+            <div style={{ marginTop: 10, fontSize: 11, fontFamily: C.mono, color: C.green, fontWeight: 700 }}>
+              ${Math.round(soldValue.total).toLocaleString()} sold{soldValue.gaps > 0 ? ` \u00b7 ${soldValue.gaps} line${soldValue.gaps === 1 ? "" : "s"} unpriced` : ""}
+            </div>
+          ) : dropValue.total > 0 ? (
+            <div style={{ marginTop: 10, fontSize: 11, fontFamily: C.mono, color: C.muted }}>
+              ~${Math.round(dropValue.total).toLocaleString()} at retail{dropValue.gaps > 0 ? ` \u00b7 ${dropValue.gaps} line${dropValue.gaps === 1 ? "" : "s"} not counted` : ""}
+            </div>
+          ) : null}
         </div>
 
-        {/* Backward chain removed from the client side entirely (Jon,
-            Aug 24) — production scheduling is our altitude. The chain lives
-            on the internal board only. */}
-
-        {/* ── Suggested date from the lineup's landings ── */}
-        {building && suggested && suggested !== drop.target_live_date && (
-          <div style={{ padding: "12px 20px 0", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <button onClick={async () => { if (await call("PATCH", "", { target_live_date: suggested })) onChanged(drop.id); }}
-              style={{ background: "#fff", color: C.bg, border: "none", borderRadius: 999, padding: "11px 20px", fontSize: 10.5, fontWeight: 800, letterSpacing: "0.07em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
-              Set live date · ~{fmtDate(suggested)}
-            </button>
-            <span style={{ fontSize: 11, color: C.faint, maxWidth: "36ch", lineHeight: 1.45 }}>your last landing + {CHAIN_DEFAULTS.webPrepDays}d prep. The lineup picks the date</span>
+        {/* ── The lineup: picture tiles, like the Planner ── */}
+        <div style={{ padding: "22px 22px 0" }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 12 }}>
+            <h3 style={{ fontSize: 16, fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.02em", margin: 0 }}>Lineup</h3>
+            <span style={{ fontFamily: C.mono, fontSize: 11, color: C.faint }}>{drop.slots.length}</span>
+            {building && drop.slots.length > 0 && <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: allReady ? C.green : C.amber }}>{ready} of {drop.slots.length} approved</span>}
           </div>
-        )}
-
-        {/* ── The lineup ── */}
-        <div style={{ padding: "12px 20px 0" }}>
-          <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: C.faint, marginBottom: 8 }}>
-            The lineup {building && drop.slots.length > 0 && <span style={{ color: allReady ? C.green : C.amber }}>· {ready}/{drop.slots.length} approved</span>}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 14 }}>
+            {drop.slots.map((s: any) => {
+              const pit = s.itemId ? itemById(s.itemId) : null;
+              const b = s.briefId ? briefById(s.briefId) : null;
+              // a variant shows the catalog piece it starts from
+              const vsrc = !pit && s.variantOf ? itemById(s.variantOf) : null;
+              const src = s.cardThumb ? thumbSrc(s.cardThumb) : pit?.thumb_id ? thumbSrc(pit.thumb_id) : vsrc?.thumb_id ? thumbSrc(vsrc.thumb_id) : (b ? briefThumb(b) : null);
+              const cut = drop.status === "cut" || drop.status === "done";
+              const lu = lineUnits(s, pit, cut);
+              const lastRunPcs = s.rerun && !cut ? (pit?.qty || 0) : 0;
+              const st = lineState(s, pit, { releaseCut: cut, briefState: s.briefState, cardVerdict: s.cardVerdict });
+              const meta = LINE_LABELS.client[st];
+              const removed = (s.briefState === "killed" || s.briefState === "shelved") && !s.itemId;
+              // one quiet line. Post-handoff: just sold (production logistics
+              // are our altitude, Jon Aug 20).
+              const sub = s.open ? (s.notes || "Waiting on a design")
+                : s.variantOf && !s.itemId ? [`variant of ${vsrc?.name || "a past piece"}`, s.notes || ""].filter(Boolean).join(" \u00b7 ")
+                : !building ? (showSold && s.soldUnits > 0 ? `sold ${Number(s.soldUnits).toLocaleString()}` : "")
+                : s.rerun ? (lu.total > 0 ? `this run ${lu.total.toLocaleString()} pcs` : lastRunPcs > 0 ? `last run ${lastRunPcs.toLocaleString()} pcs` : "")
+                : s.itemId ? [lu.total > 0 ? `${lu.total.toLocaleString()} pcs` : "", pit?.eta ? landsWord(pit.eta) : ""].filter(Boolean).join(" \u00b7 ")
+                : s.ideaTitle || "";
+              return (
+                <div key={s.id} style={{ position: "relative", minWidth: 0 }}>
+                  {s.open ? (
+                    <span style={{ aspectRatio: "1", border: `2px dashed ${C.border}`, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", padding: 10, textAlign: "center", fontSize: 13, fontWeight: 900, textTransform: "uppercase", boxSizing: "border-box" }}>{s.format || "Open"}</span>
+                  ) : (
+                    <span style={{ display: "block", aspectRatio: "1", background: "#fff", borderRadius: 12, overflow: "hidden" }}>
+                      {src && <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} onError={(e: any) => { e.target.style.display = "none"; }} />}
+                    </span>
+                  )}
+                  {!s.open && <div style={{ marginTop: 7, fontSize: 12, fontWeight: 900, textTransform: "uppercase", lineHeight: 1.25, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={s.format || ""}>{s.format || "Item"}</div>}
+                  {removed ? <div style={{ marginTop: 4, fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: C.red }}>Removed in studio</div>
+                    : building ? <div style={{ marginTop: 4, fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: TONE[meta.tone] }}>{meta.label}{s.addedBy === "hpd" ? <span style={{ color: C.faint }}>{" \u00b7 HPD"}</span> : null}</div> : null}
+                  {sub && <div style={{ marginTop: 3, fontSize: 10.5, color: C.muted, lineHeight: 1.35 }}>{sub}</div>}
+                  {/* retail: his to set while it's not final; read-only after */}
+                  {building && !s.open ? <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun) || !!s.cardId || !!s.variantOf}
+                    suggested={s.retail == null && pit?.cost != null ? Number(pit.cost) : null}
+                    onSave={async (patch) => { if (await call("PATCH", "/slots", { slotId: s.id, ...patch })) onChanged(drop.id); }} />
+                    : s.retail != null ? <div style={{ marginTop: 3, fontSize: 11, fontFamily: C.mono, color: C.muted }}>${s.retail}</div> : null}
+                  {building && !s.open && (
+                    <button disabled={busy === s.id} onClick={async () => { setBusy(s.id); if (await call("DELETE", `/slots?slotId=${s.id}`)) onChanged(drop.id); setBusy(null); }}
+                      aria-label={`Take ${s.format || "it"} off`} title="Take it off"
+                      style={{ position: "absolute", top: 6, right: 6, width: 24, height: 24, borderRadius: 999, border: "none", background: "rgba(10,10,10,.75)", color: "#fff", fontSize: 14, cursor: "pointer", lineHeight: 1 }}>×</button>
+                  )}
+                </div>
+              );
+            })}
+            {building && !adding && (
+              <button onClick={() => setAdding(true)}
+                style={{ aspectRatio: "1", width: "100%", border: `2px dashed ${C.border}`, borderRadius: 12, background: "transparent", color: C.muted, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", cursor: "pointer" }}>+ Add</button>
+            )}
           </div>
-          {drop.slots.length === 0 && <div style={{ fontSize: 12.5, color: C.faint, paddingBottom: 8 }}>Nothing on it yet. Pull designs on below.</div>}
-          {drop.slots.map((s: any) => {
-            const pit = s.itemId ? itemById(s.itemId) : null;
-            const b = s.briefId ? briefById(s.briefId) : null;
-            // a variant shows the catalog piece it starts from
-            const vsrc = !pit && s.variantOf ? itemById(s.variantOf) : null;
-            const src = s.cardThumb ? thumbSrc(s.cardThumb) : pit?.thumb_id ? thumbSrc(pit.thumb_id) : vsrc?.thumb_id ? thumbSrc(vsrc.thumb_id) : (b ? briefThumb(b) : null);
-            const cut = drop.status === "cut" || drop.status === "done";
-            const lu = lineUnits(s, pit, cut);
-            const lastRunPcs = s.rerun && !cut ? (pit?.qty || 0) : 0;
-            const st = lineState(s, pit, { releaseCut: cut, briefState: s.briefState, cardVerdict: s.cardVerdict });
-            const meta = LINE_LABELS.client[st];
-            return (
-              <div key={s.id} style={{ display: "flex", gap: 12, alignItems: "center", padding: "9px 0", borderBottom: `1px solid ${C.border}`, flexWrap: "wrap" }}>
-                <span style={{ width: 40, height: 40, background: "#fff", borderRadius: 8, overflow: "hidden", flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-                  {src && <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={(e: any) => { e.target.style.display = "none"; }} />}
-                </span>
-                <span style={{ minWidth: 0, flex: 1 }}>
-                  <span style={{ display: "block", fontSize: 12.5, fontWeight: 800, textTransform: "uppercase", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.format || "Item"}{s.ideaTitle ? <span style={{ color: C.faint, fontWeight: 600, textTransform: "none" }}> · {s.ideaTitle}</span> : null}{s.addedBy === "hpd" ? <span style={{ color: C.faint, fontWeight: 600, textTransform: "none" }}> · added by HPD</span> : null}</span>
-                  <span style={{ display: "block", fontSize: 10, fontFamily: C.mono, color: C.muted, marginTop: 2 }}>
-                    {/* Post-handoff the lineup is just the lineup — no run
-                        statuses, no ETAs (Jon, Aug 20: production logistics
-                        are our altitude, not the client's). */}
-                    {s.open
-                      ? (s.notes || "Waiting on a design")
-                      : s.variantOf && !s.itemId
-                      ? [`variant of ${vsrc?.name || "a past piece"}`, s.notes || "", s.retail != null ? `$${s.retail} retail` : ""].filter(Boolean).join(" \u00b7 ")
-                      : !building
-                      ? [s.retail != null ? `$${s.retail} retail` : "", showSold && s.soldUnits > 0 ? `sold ${Number(s.soldUnits).toLocaleString()}` : ""].filter(Boolean).join(" \u00b7 ")
-                      : s.rerun
-                        ? `new run${lu.total > 0 ? ` · this run ${lu.total.toLocaleString()} pcs` : lastRunPcs > 0 ? ` · last run ${lastRunPcs.toLocaleString()} pcs` : ""}${s.retail != null ? ` · $${s.retail} retail` : ""}`
-                        : s.itemId
-                          ? `${lu.total.toLocaleString()} pcs${s.retail != null ? ` · $${s.retail} retail` : ""}${pit?.eta ? ` · ${landsWord(pit.eta)}` : ""}`
-                          : `${s.retail != null ? `$${s.retail} retail` : "retail TBD"}${s.model ? ` · ${s.model === "preorder" ? "pre-order" : s.model === "not_sure" ? "model TBD" : "fixed run"}` : ""}`}
-                  </span>
-                </span>
-                {((s.briefState === "killed" || s.briefState === "shelved") && !s.itemId) ? (
-                  <span style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: C.red, whiteSpace: "nowrap" }}>Removed in studio</span>
-                ) : building ? (
-                  <span style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: TONE[meta.tone], whiteSpace: "nowrap" }}>{meta.label}</span>
-                ) : null}
-                {/* an open spot is HPD's to set and fill: he sees it, read-only */}
-                {building && !s.open && <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun) || !!s.cardId}
-                  suggested={s.retail == null && pit?.cost != null ? Number(pit.cost) : null}
-                  onSave={async (patch) => { if (await call("PATCH", "/slots", { slotId: s.id, ...patch })) onChanged(drop.id); }} />}
-                {building && !s.open && (
-                  <button onClick={async () => { setBusy(s.id); if (await call("DELETE", `/slots?slotId=${s.id}`)) onChanged(drop.id); setBusy(null); }}
-                    style={{ background: "none", border: "none", color: C.faint, fontSize: 16, cursor: "pointer", lineHeight: 1 }} aria-label="Remove">×</button>
-                )}
-              </div>
-            );
-          })}
+          {!drop.slots.length && !building && <div style={{ fontSize: 12.5, color: C.faint }}>Nothing on it.</div>}
         </div>
 
         {/* ── Add lines ── */}
-        {building && (
-          <div style={{ padding: "14px 20px 4px" }}>
-            {!adding ? (
-              <button onClick={() => setAdding(true)}
-                style={{ borderRadius: 999, border: `1px solid ${C.border}`, background: "transparent", color: C.muted, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.07em", textTransform: "uppercase", padding: "10px 18px", cursor: "pointer", fontFamily: C.font }}>+ Add to release</button>
-            ) : (
-              <ReleasePicker
-                board={boardCards.filter((c: any) => !drop.slots.some((sl: any) => sl.cardId === c.id))}
-                mockups={mockupCands} reruns={rerunCands} pipeline={itemCands} studio={boardCards.length ? [] : candidates}
-                briefThumb={briefThumb} hasSlots={drop.slots.length > 0} busy={busy}
-                onAdd={async (body: any, id: string) => { setBusy(id); if (await call("POST", "/slots", body)) onChanged(drop.id); setBusy(null); }}
-                onDone={() => setAdding(false)} />
-            )}
+        {building && adding && (
+          <div style={{ padding: "16px 22px 0" }}>
+            <ReleasePicker
+              board={boardCards.filter((c: any) => !drop.slots.some((sl: any) => sl.cardId === c.id))}
+              mockups={mockupCands} reruns={rerunCands} pipeline={itemCands} studio={boardCards.length ? [] : candidates}
+              briefThumb={briefThumb} hasSlots={drop.slots.length > 0} busy={busy}
+              onAdd={async (body: any, id: string) => { setBusy(id); if (await call("POST", "/slots", body)) onChanged(drop.id); setBusy(null); }}
+              onDone={() => setAdding(false)} />
           </div>
         )}
 
         {err && <div style={{ padding: "10px 20px 0", color: C.red, fontSize: 12.5, fontWeight: 700 }}>{err}</div>}
 
         {/* ── Actions ── */}
-        <div style={{ padding: "16px 20px 20px", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <div style={{ margin: "22px 0 0", padding: "16px 22px 20px", borderTop: `1px solid ${C.border}`, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           {building && confirming === "submit" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12, flex: 1 }}>
-              <span style={{ fontSize: 12.5, color: C.text, fontWeight: 700, lineHeight: 1.5 }}>Hand &ldquo;{drop.title}&rdquo; to our team? The lineup locks after this.</span>
+              <span style={{ fontSize: 12.5, color: C.text, fontWeight: 700, lineHeight: 1.5 }}>Send &ldquo;{drop.title}&rdquo; to us as final? The lineup locks after this.</span>
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                 <button disabled={!!busy}
                   onClick={async () => { setBusy("submit"); if (await call("PATCH", "", { submit: true })) onChanged(drop.id); setBusy(null); setConfirming(null); }}
                   style={{ background: "#fff", color: C.bg, border: "none", borderRadius: 999, padding: "13px 24px", fontSize: 11.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", opacity: busy ? 0.6 : 1, fontFamily: C.font }}>
-                  Yes, hand it off
+                  Yes, it&rsquo;s final
                 </button>
                 <button onClick={() => setConfirming(null)}
                   style={{ background: "transparent", color: C.text, border: `1px solid ${C.border}`, borderRadius: 999, padding: "13px 22px", fontSize: 11.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
@@ -574,12 +570,12 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
           )}
           {building && confirming === "remove" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12, flex: 1 }}>
-              <span style={{ fontSize: 12.5, color: C.text, fontWeight: 700, lineHeight: 1.5 }}>Remove this release? This can&rsquo;t be undone.</span>
+              <span style={{ fontSize: 12.5, color: C.text, fontWeight: 700, lineHeight: 1.5 }}>Delete {drop.title}? This can&rsquo;t be undone.</span>
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                 <button disabled={!!busy}
                   onClick={async () => { setBusy("del"); if (await call("DELETE", "")) { onChanged(); onClose(); } setBusy(null); setConfirming(null); }}
                   style={{ background: "transparent", color: C.red, border: `1px solid ${C.red}`, borderRadius: 999, padding: "13px 22px", fontSize: 11.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", opacity: busy ? 0.6 : 1, fontFamily: C.font }}>
-                  Remove it
+                  Delete it
                 </button>
                 <button onClick={() => setConfirming(null)}
                   style={{ background: "transparent", color: C.text, border: `1px solid ${C.border}`, borderRadius: 999, padding: "13px 22px", fontSize: 11.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
@@ -591,23 +587,23 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
           {building && !confirming && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: 1 }}>
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <button onClick={() => setConfirming("remove")}
+                  style={{ background: "none", border: "none", color: C.faint, fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font, padding: 0 }}>
+                  Delete
+                </button>
                 <button onClick={onClose}
-                  style={{ background: "transparent", color: C.text, border: `1px solid ${C.border}`, borderRadius: 999, padding: "13px 22px", fontSize: 11.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
-                  Done for now
+                  style={{ marginLeft: "auto", background: "transparent", color: C.text, border: `1px solid ${C.border}`, borderRadius: 10, padding: "12px 18px", fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
+                  Done
                 </button>
                 <button disabled={!allReady || !!busy}
                   onClick={() => setConfirming("submit")}
-                  title={allReady ? "" : "Every line needs an approved design first"}
-                  style={{ background: "#fff", color: C.bg, border: "none", borderRadius: 999, padding: "13px 24px", fontSize: 11.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: allReady ? "pointer" : "default", opacity: allReady ? 1 : 0.4, fontFamily: C.font }}>
-                  Hand it off
-                </button>
-                <button onClick={() => setConfirming("remove")}
-                  style={{ marginLeft: "auto", background: "none", border: "none", color: C.faint, fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
-                  Remove
+                  title={allReady ? "" : "Every piece needs an approved design first"}
+                  style={{ background: "#fff", color: C.bg, border: "none", borderRadius: 10, padding: "12px 20px", fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: allReady ? "pointer" : "default", opacity: allReady ? 1 : 0.4, fontFamily: C.font }}>
+                  It&rsquo;s final
                 </button>
               </div>
-              <span style={{ fontSize: 11, color: C.faint, lineHeight: 1.5, maxWidth: "58ch" }}>
-                Everything saves as you go. Close anytime and keep planning later. When the lineup&rsquo;s final, <b style={{ color: C.muted }}>Hand it off</b> sends it to our team {pipelineOnly ? "to schedule the launch" : "to cost it and open the sale"}; the lineup locks from there.{!allReady && drop.slots.length > 0 ? " (Unlocks once every design on it is approved.)" : ""}
+              <span style={{ fontSize: 11, color: C.faint, lineHeight: 1.5 }}>
+                Saves as you go. When it&rsquo;s final, send it to us {pipelineOnly ? "to schedule the launch" : "to cost it and open the sale"}; the lineup locks from there.{!allReady && drop.slots.length > 0 ? " Every piece needs an approved design first." : ""}
               </span>
             </div>
           )}
