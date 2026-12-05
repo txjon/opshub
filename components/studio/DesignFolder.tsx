@@ -341,7 +341,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
     const waiting = c.added_in == null ? "New · shows after you publish" : (c.images || []).some((im: any) => im.replaces) ? "Swapped · shows after you publish" : null;
     if (waiting) return [waiting, true] as const;
     const v = c.client_verdict;
-    return [v === "asis" ? "As is" : v === "change" ? "Change asked" : v === "pass" ? "Passed" : v === "liked" ? "Liked" : "No answer yet", v === "change"] as const;
+    return [v === "asis" ? "As is" : v === "change" ? "Revision asked" : v === "pass" ? "Passed" : v === "liked" ? "Liked" : "No answer yet", v === "change"] as const;
   };
 
   return (

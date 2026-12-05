@@ -75,7 +75,7 @@ export default function LineSheetTab({ params }: { params: { token: string } }) 
           {/* his own pictures onto the board (components/PlannerShare) */}
           <PlannerShare token={token} variant="quiet" onShared={l => { setShared(l); load(); }} />
         </div>
-        {shared && <div role="status" style={{ marginTop: 10, fontSize: 12.5, color: C.text, fontFamily: C.font }}>Shared. It&rsquo;s at the top of <b>{shared === "change" ? "Changes asked" : "Concepts"}</b>.</div>}
+        {shared && <div role="status" style={{ marginTop: 10, fontSize: 12.5, color: C.text, fontFamily: C.font }}>Shared. It&rsquo;s at the top of <b>{shared === "change" ? "Revisions" : "Ideas"}</b>.</div>}
         <div style={{ display: "flex", gap: 12, alignItems: "baseline", flexWrap: "wrap", marginTop: 8, fontSize: 11, fontFamily: C.mono, color: C.faint }}>
           <span style={{ color: C.blue, fontWeight: 700 }}>v{version.n}</span>
           <span>updated {fmt(version.published_at)}</span>

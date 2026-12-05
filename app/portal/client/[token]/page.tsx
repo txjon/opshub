@@ -174,7 +174,7 @@ export default function HomePage() {
         <div style={{ textAlign: "center", margin: "0 0 26px" }}>
           <PlannerShare token={token} onShared={l => { setShared(l); setPlannerKey(k => k + 1); }} />
           {shared && <div role="status" style={{ marginTop: 12, fontSize: 13, color: C.text }}>
-            <span style={{ fontWeight: 800 }}>On your Planner, under {shared === "change" ? "Changes asked" : "Concepts"}.</span>{" "}
+            <span style={{ fontWeight: 800 }}>On your Planner, under {shared === "change" ? "Revisions" : "Ideas"}.</span>{" "}
             <Link href={`${base}/line-sheet`} style={{ color: C.text, fontWeight: 800, textDecoration: "underline" }}>See it →</Link>
           </div>}
         </div>

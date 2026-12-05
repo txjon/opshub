@@ -42,14 +42,15 @@ type Group = "fresh" | "asis" | "change" | "liked" | "concepts" | "pass";
 // an answer moves the card (the next load knows about the look).
 const groupOf = (it: ViewItem, fresh: Set<string>): Group => it.verdict === "asis" || it.verdict === "change" || it.verdict === "liked" || it.verdict === "pass" ? it.verdict
   : fresh.has(it.id) || it.reworked ? "fresh" : "concepts";
-// top to bottom: what's new to look at, what's decided, what's being worked,
+// top to bottom: what's new to look at, what's being worked, what's decided,
 // what needs an answer, the open concepts, and what he passed on
 const GROUPS: { id: Group; name: string; hint?: string }[] = [
   { id: "fresh", name: "Updated" },
-  { id: "asis", name: "Good to go" },
-  { id: "change", name: "Changes asked", hint: "We're on these. We'll post the new version here." },
+  // Revisions above Final (Jon, Dec 5 2026): what's being worked comes first
+  { id: "change", name: "Revisions", hint: "We're on these. We'll post the new version here." },
+  { id: "asis", name: "Final" },
   { id: "liked", name: "You liked these", hint: "As is, or change something?" },
-  { id: "concepts", name: "Concepts" },
+  { id: "concepts", name: "Ideas" },
   { id: "pass", name: "Passed" },
 ];
 

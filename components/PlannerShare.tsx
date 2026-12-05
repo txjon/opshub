@@ -130,7 +130,7 @@ export function PlannerShare({ token, onShared, variant = "hero" }: {
               style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 12, background: C.surface, border: `1px solid ${hasNote ? C.amber : C.line}`, borderRadius: 10, outline: "none", color: C.text, fontSize: 16, fontFamily: C.font, padding: "10px 12px", resize: "none", lineHeight: 1.35 }} />
             {/* where it lands, said before it's sent: word first, never colour alone */}
             <div style={{ fontSize: 11.5, color: C.dim, marginTop: 8 }}>
-              Lands on your Planner under <b style={{ color: C.text }}>{hasNote ? "Changes asked" : "Concepts"}</b>{hasNote ? ", so we get to work on it." : "."}
+              Lands on your Planner under <b style={{ color: C.text }}>{hasNote ? "Revisions" : "Ideas"}</b>{hasNote ? ", so we get to work on it." : "."}
             </div>
 
             {err && <div role="alert" style={{ marginTop: 10, border: `1px solid ${C.red}`, borderRadius: 8, padding: "8px 10px", fontSize: 12.5 }}>{err}</div>}

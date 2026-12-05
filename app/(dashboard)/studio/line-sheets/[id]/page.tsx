@@ -300,7 +300,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
 
   // the view's order (components/LineSheetView GROUPS), for shift-select runs
   const fresh = (it: any) => !it.client_verdict && it.added_in != null && (askedAgain(it) || (!(it.images || []).some((im: any) => im.replaces) && badgeFor(it) === "updated"));
-  const visualOrder = [...concepts.filter(fresh), ...goodToGo, ...changes, ...liked, ...concepts.filter(i => !fresh(i)), ...passed].map(i => i.id);
+  const visualOrder = [...concepts.filter(fresh), ...changes, ...goodToGo, ...liked, ...concepts.filter(i => !fresh(i)), ...passed].map(i => i.id);
   const toggleSel = (id: string, shift = false) => setSelected(prev => {
     if (shift && prev.length) {
       // shift-click = select the whole run between the last tap and this one
@@ -470,7 +470,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         <div style={{ position: "fixed", inset: 0, zIndex: 400, pointerEvents: "none", background: "rgba(10,10,10,.72)", display: "grid", placeItems: "center", padding: 24 }}>
           <div style={{ border: `2px dashed ${H.blue}`, borderRadius: 18, padding: "46px 60px", textAlign: "center", background: "rgba(22,22,22,.9)" }}>
             <div style={{ fontSize: 26, fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.01em", color: H.text }}>Drop to add mockups</div>
-            <div style={{ fontSize: 12, color: H.dim, marginTop: 8 }}>They land in Concepts{sheet.current_version ? ", at the top" : ""}, named by file. The exact same file is skipped; a re-saved revision lands as a new card.</div>
+            <div style={{ fontSize: 12, color: H.dim, marginTop: 8 }}>They land in Ideas{sheet.current_version ? ", at the top" : ""}, named by file. The exact same file is skipped; a re-saved revision lands as a new card.</div>
           </div>
         </div>
       )}
@@ -547,11 +547,11 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
                 <div role="menu" onClick={() => setMenuOpen(false)} style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 41, background: "#161616", border: `1px solid ${H.line}`, borderRadius: 10, padding: 5, minWidth: 220 }}>
                   {!sheet.archived_at && <button role="menuitem" onClick={() => fileIn.current?.click()} style={menuItem}>+ Add mockups</button>}
                   {!sheet.archived_at && <button role="menuitem" onClick={() => setFromStudio(true)} title="Every file in this client's Studio: keep it, put it on the board, or trash it" style={menuItem}>Studio clean-up</button>}
-                  {goN > 0 && <button role="menuitem" onClick={() => setSelected(goodToGo.map(i => i.id))} title="Select every Good to go item (then download, pair…)" style={menuItem}>Select Good to go ({goN})</button>}
+                  {goN > 0 && <button role="menuitem" onClick={() => setSelected(goodToGo.map(i => i.id))} title="Select every Final card (then download, order…)" style={menuItem}>Select Final ({goN})</button>}
                   {!sheet.archived_at && (selected.length
                     ? <button role="menuitem" disabled={busy} onClick={() => setOrdering([...selected])} title="Name each product, pick its production files, make a new order" style={menuItem}>Create order for selected ({selected.length})</button>
                     : <span role="menuitem" aria-disabled title="Select the cards to order first" style={{ ...menuItem, color: H.faint, cursor: "default" }}>Create order for selected (select cards first)</span>)}
-                  {goLiveN > 0 && <a role="menuitem" href={`/api/studio/line-sheets/${params.id}/download?pick=approved`} download title="Every Good to go mockup the client has seen, full res, in one ZIP" style={menuItem}>↓ Download Good to go ({goLiveN})</a>}
+                  {goLiveN > 0 && <a role="menuitem" href={`/api/studio/line-sheets/${params.id}/download?pick=approved`} download title="Every Final mockup the client has seen, full res, in one ZIP" style={menuItem}>↓ Download Final ({goLiveN})</a>}
                   {items.length > 0 && <a role="menuitem" href={`/api/studio/line-sheets/${params.id}/download?pick=all`} download title="Every mockup on the sheet, full res, in one ZIP" style={menuItem}>↓ Download all</a>}
                   <div style={{ height: 1, background: H.line2, margin: "5px 6px" }} />
                   <button role="menuitem" onClick={toggleArchive} style={menuItem}>{sheet.archived_at ? "Unarchive" : "Archive"}</button>
@@ -569,7 +569,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
       {/* the client's view, with HPD's tools on top */}
       {items.length === 0 && !sheet.archived_at && (
         <div style={{ border: `2px dashed ${H.line}`, borderRadius: 14, padding: "40px 20px", textAlign: "center", color: H.dim, fontSize: 13, marginTop: 10 }}>
-          Drop mockups anywhere on this page, or <button onClick={() => fileIn.current?.click()} style={{ background: "none", border: "none", padding: 0, color: H.blue, cursor: "pointer", fontSize: 13, fontFamily: H.font, textDecoration: "underline" }}>pick files</button>. They land in Concepts, named by file.
+          Drop mockups anywhere on this page, or <button onClick={() => fileIn.current?.click()} style={{ background: "none", border: "none", padding: 0, color: H.blue, cursor: "pointer", fontSize: 13, fontFamily: H.font, textDecoration: "underline" }}>pick files</button>. They land in Ideas, named by file.
         </div>
       )}
       <LineSheetView items={view} stamp={data} save={saveFromView} onSettled={() => { load(); }} readOnly={!!sheet.archived_at} head={null} releases={rels} staff={{
@@ -787,7 +787,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         <div onClick={e => { if (e.target === e.currentTarget) setPublishOpen(false); }} style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
           <div style={{ background: "#161616", border: `1px solid ${H.line}`, borderRadius: 18, width: "100%", maxWidth: 460, padding: "20px 22px" }}>
             <div style={{ fontSize: 15, fontWeight: 900, textTransform: "uppercase" }}>Publish v{sheet.current_version + 1}</div>
-            <div style={{ fontSize: 12, color: H.dim, marginTop: 6, lineHeight: 1.5 }}>New uploads and replaced mockups go live in their hub{waiting ? ` (${waiting} waiting)` : ""}. Names, order, grouping and verdicts are already live without publishing. New items get a NEW badge; items with new art get UPDATED, and their verdict clears so the client is asked again about the new picture (back in Concepts). Their note stays, shown as what they asked for.</div>
+            <div style={{ fontSize: 12, color: H.dim, marginTop: 6, lineHeight: 1.5 }}>New uploads and replaced mockups go live in their hub{waiting ? ` (${waiting} waiting)` : ""}. Names, order, grouping and verdicts are already live without publishing. New items get a NEW badge; items with new art get UPDATED, and their verdict clears so the client is asked again about the new picture (back in Ideas). Their note stays, shown as what they asked for.</div>
             <label style={{ ...lbl, marginTop: 12 }}>What changed <span style={{ color: H.faint }}>(the client sees this)</span></label>
             <textarea value={publishNote} onChange={e => setPublishNote(e.target.value)} rows={2} placeholder="e.g. your swaps are in, added the M81 and a popup sticker pack" style={{ ...inp, resize: "vertical" }} />
             <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
