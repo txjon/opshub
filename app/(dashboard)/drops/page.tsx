@@ -71,9 +71,7 @@ export default function DropsBoard() {
       }
       // Item-sourced lines (pipeline/re-run) have no brief — their face is
       // the item's newest mockup/proof/print-ready (the hub items rule).
-      // a variant (line_id variant:{source}:…) wears its source piece's face
-      const variantSrc = (s: any) => typeof s.line_id === "string" && s.line_id.startsWith("variant:") ? s.line_id.split(":")[1] : null;
-      const itemIds = Array.from(new Set((slots || []).flatMap((s: any) => [s.item_id, variantSrc(s)]).filter(Boolean)));
+      const itemIds = Array.from(new Set((slots || []).map((s: any) => s.item_id).filter(Boolean)));
       if (itemIds.length) {
         const { data: ifiles } = await supabase.from("item_files")
           .select("item_id, stage, drive_file_id, created_at")
@@ -349,7 +347,7 @@ export default function DropsBoard() {
                   const lu = lineUnits(s, s.items, cut);
                   const st = lineState(s, s.items, { releaseCut: cut, briefState: s.art_briefs?.state, cardVerdict: s._card?.verdict });
                   const meta = LINE_LABELS.internal[st];
-                  const face = s._card?.thumb || thumbs[s.brief_id] || itemThumbs[s.item_id] || (typeof s.line_id === "string" && s.line_id.startsWith("variant:") ? itemThumbs[s.line_id.split(":")[1]] : null);
+                  const face = s._card?.thumb || thumbs[s.brief_id] || itemThumbs[s.item_id];
                   return (
                     <div key={s.id} style={{ display: "flex", gap: 12, alignItems: "center", padding: "9px 0", borderBottom: `1px solid ${H.line}`, flexWrap: "wrap" }}>
                       <span style={{ width: 40, height: 40, background: "#fff", borderRadius: 8, overflow: "hidden", flexShrink: 0, display: "inline-flex" }}>
@@ -564,8 +562,7 @@ function AddLines({ releaseId, onAdd }: { releaseId: string; onAdd: (body: any) 
   const [cands, setCands] = useState<{ cards?: any[]; briefs: any[]; pipeItems: any[]; rerunItems: any[]; products?: any[] } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   async function loadCands() {
-    // a piece already run back here stays in the list only for variants (the Planner's catalog screen)
-    try { const j = await fetch(`/api/drops/${releaseId}/slots`).then(r => r.json()); setCands({ ...j, rerunItems: (j.rerunItems || []).filter((it: any) => !it.onRelease) }); }
+    try { setCands(await fetch(`/api/drops/${releaseId}/slots`).then(r => r.json())); }
     catch { setCands({ briefs: [], pipeItems: [], rerunItems: [], products: [] }); }
   }
   async function add(id: string, body: any) {

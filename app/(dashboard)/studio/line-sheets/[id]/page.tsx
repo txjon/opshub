@@ -767,7 +767,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         </div>
       )}
       {catalogFor && <ReleaseCatalogAdd title={catalogFor.title} onClose={() => setCatalogFor(null)} onDone={() => { void loadRels(); }}
-        load={async () => { const j = await fetch(`/api/drops/${catalogFor.id}/slots`).then(r => r.json()); return ((j.rerunItems || []) as any[]).map(it => ({ id: it.id, name: it.name, thumbId: it.thumbId || null, qty: it.qty || null, onRelease: !!it.onRelease })); }}
+        load={async () => { const j = await fetch(`/api/drops/${catalogFor.id}/slots`).then(r => r.json()); return ((j.rerunItems || []) as any[]).map(it => ({ id: it.id, name: it.name, thumbId: it.thumbId || null, qty: it.qty || null })); }}
         add={async body => { const j = await fetch(`/api/drops/${catalogFor.id}/slots`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => ({ error: "That didn't save" })); return j.error || null; }} />}
 
       {spotsFor && (() => {

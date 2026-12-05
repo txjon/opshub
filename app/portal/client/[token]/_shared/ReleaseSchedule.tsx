@@ -485,9 +485,7 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
             {drop.slots.map((s: any) => {
               const pit = s.itemId ? itemById(s.itemId) : null;
               const b = s.briefId ? briefById(s.briefId) : null;
-              // a variant shows the catalog piece it starts from
-              const vsrc = !pit && s.variantOf ? itemById(s.variantOf) : null;
-              const src = s.cardThumb ? thumbSrc(s.cardThumb) : pit?.thumb_id ? thumbSrc(pit.thumb_id) : vsrc?.thumb_id ? thumbSrc(vsrc.thumb_id) : (b ? briefThumb(b) : null);
+              const src = s.cardThumb ? thumbSrc(s.cardThumb) : pit?.thumb_id ? thumbSrc(pit.thumb_id) : (b ? briefThumb(b) : null);
               const cut = drop.status === "cut" || drop.status === "done";
               const lu = lineUnits(s, pit, cut);
               const lastRunPcs = s.rerun && !cut ? (pit?.qty || 0) : 0;
@@ -497,7 +495,6 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
               // one quiet line. Post-handoff: just sold (production logistics
               // are our altitude, Jon Aug 20).
               const sub = s.open ? (s.notes || "Waiting on a design")
-                : s.variantOf && !s.itemId ? [`variant of ${vsrc?.name || "a past piece"}`, s.notes || ""].filter(Boolean).join(" \u00b7 ")
                 : !building ? (showSold && s.soldUnits > 0 ? `sold ${Number(s.soldUnits).toLocaleString()}` : "")
                 : s.rerun ? (lu.total > 0 ? `this run ${lu.total.toLocaleString()} pcs` : lastRunPcs > 0 ? `last run ${lastRunPcs.toLocaleString()} pcs` : "")
                 : s.itemId ? [lu.total > 0 ? `${lu.total.toLocaleString()} pcs` : "", pit?.eta ? landsWord(pit.eta) : ""].filter(Boolean).join(" \u00b7 ")
@@ -516,7 +513,7 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
                     : building ? <div style={{ marginTop: 4, fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: TONE[meta.tone] }}>{meta.label}{s.addedBy === "hpd" ? <span style={{ color: C.faint }}>{" \u00b7 HPD"}</span> : null}</div> : null}
                   {sub && <div style={{ marginTop: 3, fontSize: 10.5, color: C.muted, lineHeight: 1.35 }}>{sub}</div>}
                   {/* retail: his to set while it's not final; read-only after */}
-                  {building && !s.open ? <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun && !s.variantOf) || !!s.cardId}
+                  {building && !s.open ? <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun) || !!s.cardId}
                     suggested={s.retail == null && pit?.cost != null ? Number(pit.cost) : null}
                     onSave={async (patch) => { if (await call("PATCH", "/slots", { slotId: s.id, ...patch })) onChanged(drop.id); }} />
                     : s.retail != null ? <div style={{ marginTop: 3, fontSize: 11, fontFamily: C.mono, color: C.muted }}>${s.retail}</div> : null}

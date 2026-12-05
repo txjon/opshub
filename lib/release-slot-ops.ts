@@ -27,11 +27,11 @@ const lineupEditable = (r: ReleaseRow, actor: SlotActor) =>
 //    rerun: true } catalog re-run (must have actually run). ──────────────
 export async function addSlot(
   db: Db, release: ReleaseRow,
-  body: { briefId?: string; lineId?: string; itemId?: string; rerun?: boolean; productId?: string; cardId?: string; variantOf?: string; name?: string; note?: string },
+  body: { briefId?: string; lineId?: string; itemId?: string; rerun?: boolean; productId?: string; cardId?: string; name?: string },
   actor: SlotActor,
 ): Promise<SlotOpFail | { slotId: string }> {
   if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
-  const { briefId, lineId, itemId, rerun, productId, cardId, variantOf } = body;
+  const { briefId, lineId, itemId, rerun, productId, cardId } = body;
   const { count } = await db.from("release_slots").select("id", { count: "exact", head: true }).eq("release_id", release.id);
 
   if (cardId) {
@@ -63,29 +63,6 @@ export async function addSlot(
       if (/duplicate|unique/i.test(error.message)) return fail("Already on this release", 409);
       return fail(error.message, 500);
     }
-    return { slotId: (data as any).id };
-  }
-
-  if (variantOf) {
-    // A VARIANT of a catalog piece (lib/release-lanes isVariantSlot): its own
-    // name and note, many per piece. It has to be his and actually made.
-    const name = String(body.name || "").trim().slice(0, 120);
-    if (!name) return fail("Name the variant", 400);
-    const { data: item } = await db.from("items")
-      .select("id, name, client_retail_per_unit, pipeline_stage, jobs!inner(client_id, phase)")
-      .eq("id", String(variantOf)).single();
-    if (!item || (item as any).jobs?.client_id !== release.client_id) return fail("Item not found", 404);
-    if (!hasRun((item as any).jobs?.phase, (item as any).pipeline_stage)) return fail("That piece hasn't been produced yet", 400);
-    const { data: same } = await db.from("release_slots").select("id").eq("release_id", release.id).ilike("format", name).limit(1);
-    if ((same || []).length) return fail(`${name} is already on this release`, 409);
-    const { data, error } = await db.from("release_slots").insert({
-      company_id: release.company_id || null, release_id: release.id, brief_id: null,
-      line_id: `variant:${(item as any).id}:${crypto.randomUUID()}`, item_id: null,
-      format: name, line_notes: String(body.note || "").trim().slice(0, 500) || null,
-      retail: (item as any).client_retail_per_unit ?? null, model: null,
-      added_by: actor === "client" ? "client" : "hpd", sort_order: (count || 0),
-    }).select("id").single();
-    if (error) return fail(error.message, 500);
     return { slotId: (data as any).id };
   }
 
@@ -279,16 +256,7 @@ export async function patchSlot(
   if (format !== undefined || retail !== undefined) {
     if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
     const patch: Record<string, any> = {};
-    if (format !== undefined) {
-      patch.format = String(format || "").trim().slice(0, 120) || null;
-      // a variant IS its name: never blank, never a twin on the release
-      const { data: row } = await db.from("release_slots").select("line_id").eq("id", String(slotId)).eq("release_id", release.id).maybeSingle();
-      if (String((row as any)?.line_id || "").startsWith("variant:")) {
-        if (!patch.format) return fail("Name the variant", 400);
-        const { data: twin } = await db.from("release_slots").select("id").eq("release_id", release.id).ilike("format", patch.format).neq("id", String(slotId)).limit(1);
-        if ((twin || []).length) return fail(`${patch.format} is already on this release`, 409);
-      }
-    }
+    if (format !== undefined) patch.format = String(format || "").trim().slice(0, 120) || null;
     if (retail !== undefined) patch.retail = retail === null || retail === "" ? null : Math.max(0, Math.round(Number(retail) * 100) / 100 || 0);
     const { error } = await db.from("release_slots").update(patch)
       .eq("id", String(slotId)).eq("release_id", release.id);

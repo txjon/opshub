@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { logJobActivityServer } from "@/lib/notify-server";
-import { isPipelineSlot, isCardSlot, isOpenSlot, isRerunSlot, isVariantSlot, variantSourceOf, sumQtys, enteredSizes, productIdOfSlot } from "@/lib/release-lanes";
+import { isPipelineSlot, isCardSlot, isOpenSlot, isRerunSlot, sumQtys, enteredSizes, productIdOfSlot } from "@/lib/release-lanes";
 import { copyItemIntoJob } from "@/lib/reorder-cart";
 
 export const runtime = "nodejs";
@@ -19,8 +19,6 @@ export const dynamic = "force-dynamic";
 //   - RE-RUNS (line_id "rerun:…"): the past item copied whole via
 //     copyItemIntoJob (blanks, costs, art files by reference) — born
 //     press-ready with the client's numbers
-//   - VARIANTS (line_id "variant:{source}:…"): the source piece copied under
-//     the variant's name, art NOT approved (its own proof), note = the change
 //   - pipeline slots: never re-made; they ride for launch timing only
 // Stamps slots.item_id (re-runs restamp to the BORN item; the source stays
 // in line_id) + qtys_confirmed_at, release.job_id/status cut.
@@ -98,8 +96,7 @@ export async function POST(_req: NextRequest, { params }: { params: { releaseId:
     }
 
     // Re-run sources fetched up front — copyItemIntoJob wants the full row.
-    // re-runs copy their past item; variants copy their source piece
-    const rerunSrcIds = [...toCreate.filter(isRerunSlot).map((s: any) => s.item_id), ...toCreate.filter(isVariantSlot).map((s: any) => variantSourceOf(s))].filter(Boolean);
+    const rerunSrcIds = toCreate.filter(isRerunSlot).map((s: any) => s.item_id).filter(Boolean);
     const srcById: Record<string, any> = {};
     if (rerunSrcIds.length) {
       const { data: srcs } = await db.from("items").select("*").in("id", rerunSrcIds);
@@ -111,23 +108,6 @@ export async function POST(_req: NextRequest, { params }: { params: { releaseId:
     for (let i = 0; i < (slots || []).length; i++) {
       const s: any = (slots || [])[i];
       if (isPipelineSlot(s)) { await db.from("release_slots").update({ qtys_confirmed_at: now }).eq("id", s.id); continue; }
-
-      if (isVariantSlot(s)) {
-        // A variant: the source piece copied under the variant's own name,
-        // its art NOT approved (the change needs its own proof), the note
-        // saying what changes.
-        const src = srcById[variantSourceOf(s) || ""];
-        if (!src) continue;
-        const newId = await copyItemIntoJob(db, { ...src, name: (s.format || src.name || "Variant").slice(0, 120) }, jobId, {
-          sizes: enteredSizes(s.qtys), sortOrder: i,
-          drive: { clientName: (release as any).clients?.name || "", projectTitle: (release as any).title || "" },
-        });
-        if (!newId) continue;
-        await db.from("items").update({ artwork_status: "not_started", notes: s.line_notes ? `Variant: ${s.line_notes}` : "Variant" } as never).eq("id", newId);
-        itemCount++;
-        await db.from("release_slots").update({ item_id: newId, qtys_confirmed_at: now }).eq("id", s.id);
-        continue;
-      }
 
       if (isRerunSlot(s)) {
         // Catalog re-run: copy the past item whole — art rides along, and

@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 // implementation, shared with the internal /api/drops slots route).
 // GET    → his catalog for this release's picker: { rerunItems } (lib/release-catalog)
 // POST   → add a line ({ briefId, lineId } | { briefId } | { itemId } |
-//          { itemId, rerun: true } | { variantOf, name, note }); building only for clients.
+//          { itemId, rerun: true, name? }); building only for clients.
 // DELETE → ?slotId= remove while building.
 // PATCH  → { slotId, qtys } after close (Corey's step 5), or
 //          { slotId, format, retail } while building.

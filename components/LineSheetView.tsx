@@ -58,8 +58,8 @@ const GROUPS: { id: Group; name: string; hint?: string }[] = [
 // its cards and open spots in order (the release sections at the top).
 export type OpenSpot = { id: string; format: string; note: string | null };
 export type ViewRelease = { id: string; title: string; status: string; target_live_date: string | null; cardIds: string[]; lineup?: ({ cardId: string } | { open: OpenSpot } | { line: ReleaseLineView })[] };
-// any other line on a release: a catalog re-run, a variant, a piece in production, a Studio idea
-export type ReleaseLineView = { id: string; name: string; kind: "rerun" | "variant" | "made" | "idea"; note: string | null; thumb: string | null };
+// any other line on a release: a catalog re-run, a piece in production, a Studio idea
+export type ReleaseLineView = { id: string; name: string; kind: "rerun" | "made" | "idea"; note: string | null; thumb: string | null };
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const day = (d: string | null) => { const m = d && /^(\d{4})-(\d{2})-(\d{2})/.exec(d); return m ? `${MON[+m[2] - 1]} ${+m[3]}` : ""; };
 // two releases can share a name (FOG has two "12-2026 Pre-Order"): the date tells them apart
@@ -446,7 +446,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   );
   // a line that isn't a board card: a catalog re-run, a variant, a piece
   // already made. Its picture, name and one quiet line; managed on the release.
-  const KIND: Record<ReleaseLineView["kind"], string> = { rerun: "Run it back", variant: "New variant", made: "In production", idea: "From the Studio" };
+  const KIND: Record<ReleaseLineView["kind"], string> = { rerun: "Run it back", made: "In production", idea: "From the Studio" };
   const lineTile = (x: typeof relChips[number], ln: ReleaseLineView) => (
     <div key={ln.id} style={{ position: "relative", display: "flex", flexDirection: "column", background: tiles ? "transparent" : C.panel, border: tiles ? "none" : `1px solid ${C.line2}`, borderRadius: tiles ? 10 : 14, overflow: "hidden" }}>
       <span style={{ display: "block", aspectRatio: "1", background: "#fff", borderRadius: tiles ? 10 : 0, overflow: "hidden" }}>
@@ -460,7 +460,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
               onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
               style={{ width: "100%", boxSizing: "border-box", background: "transparent", border: "none", borderBottom: `1px dotted ${C.faint}`, outline: "none", color: C.text, fontFamily: C.font, fontSize: 14, fontWeight: 900, textTransform: "uppercase", padding: "0 0 2px" }} />
           : <div style={{ fontSize: tiles ? 10.5 : 14, fontWeight: 900, textTransform: "uppercase", lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: tiles ? "nowrap" : "normal" }}>{ln.name}</div>}
-        <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: ln.kind === "variant" || ln.kind === "rerun" ? C.green : C.blue, marginTop: 5 }}>{KIND[ln.kind]}</div>
+        <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: ln.kind === "rerun" ? C.green : C.blue, marginTop: 5 }}>{KIND[ln.kind]}</div>
         {ln.note && !tiles && <div style={{ fontSize: 11.5, color: C.dim, marginTop: 4, lineHeight: 1.4 }}>{ln.note}</div>}
       </div>
       {staff?.spots && !readOnly && <button onClick={() => staff.spots!.onRemoveLine(x.r, ln)} aria-label={`Take ${ln.name} off the release`} title="Take it off the release"

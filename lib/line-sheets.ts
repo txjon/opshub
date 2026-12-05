@@ -171,10 +171,10 @@ export type BoardRelease = { id: string; title: string; status: string; target_l
 // one place on a release's lineup, as the board shows it: a card, or an open spot
 export type BoardLine = { cardId: string } | { open: { id: string; format: string; note: string | null } }
   | { line: ReleaseLine };
-// any other line on the release (Dec 2026): a catalog re-run, a variant, a
+// any other line on the release (Dec 2026): a catalog re-run, a
 // piece already in production, a Studio idea. Shown on the board, managed on
 // the release (the Schedule / /drops).
-export type ReleaseLine = { id: string; name: string; kind: "rerun" | "variant" | "made" | "idea"; note: string | null; thumb: string | null };
+export type ReleaseLine = { id: string; name: string; kind: "rerun" | "made" | "idea"; note: string | null; thumb: string | null };
 export async function boardReleases(db: Db, clientId: string): Promise<BoardRelease[]> {
   const { data: rels } = await db.from("releases").select("id, title, status, target_live_date, created_at")
     .eq("client_id", clientId).in("status", OPEN_RELEASE).order("created_at", { ascending: false });
@@ -186,8 +186,8 @@ export async function boardReleases(db: Db, clientId: string): Promise<BoardRele
     const { data: slots } = await db.from("release_slots").select("id, release_id, line_id, item_id, brief_id, line_sheet_item_id, format, line_notes, sort_order, items!release_slots_item_id_fkey(name)")
       .in("release_id", ids).order("sort_order").range(0, 4999);
     const all = (slots || []) as any[];
-    // a made line's face: its item's newest mockup / proof / print file (a variant: its source's)
-    const srcOf = (x: any): string | null => String(x.line_id || "").startsWith("variant:") ? String(x.line_id).split(":")[1] || null : x.item_id || null;
+    // a made line's face: its item's newest mockup / proof / print file
+    const srcOf = (x: any): string | null => x.item_id || null;
     const itemIds = Array.from(new Set(all.filter(x => !x.line_sheet_item_id).map(srcOf).filter(Boolean))) as string[];
     const face: Record<string, string> = {};
     const srcName: Record<string, string> = {};
@@ -205,11 +205,11 @@ export async function boardReleases(db: Db, clientId: string): Promise<BoardRele
       const l = String(x.line_id || "");
       if (x.line_sheet_item_id) { (onIt[x.release_id] ||= []).push(x.line_sheet_item_id); (lineup[x.release_id] ||= []).push({ cardId: x.line_sheet_item_id }); continue; }
       if (l.startsWith("open:")) { (lineup[x.release_id] ||= []).push({ open: { id: x.id, format: x.format || "Open", note: x.line_notes || null } }); continue; }
-      const kind: ReleaseLine["kind"] = l.startsWith("variant:") ? "variant" : l.startsWith("rerun:") ? "rerun" : x.item_id ? "made" : "idea";
+      const kind: ReleaseLine["kind"] = l.startsWith("rerun:") ? "rerun" : x.item_id ? "made" : "idea";
       const src = srcOf(x);
       (lineup[x.release_id] ||= []).push({ line: {
         id: x.id, name: x.format || x.items?.name || (src && srcName[src]) || "Item", kind,
-        note: kind === "variant" ? [src && srcName[src] ? `variant of ${srcName[src]}` : "", x.line_notes || ""].filter(Boolean).join(" · ") || null : x.line_notes || null,
+        note: x.line_notes || null,
         thumb: src ? face[src] || null : null,
       } });
     }
