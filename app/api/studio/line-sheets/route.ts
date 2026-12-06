@@ -3,12 +3,14 @@ import { createClient } from "@/lib/supabase/server";
 import { studioUser } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { getActiveCompany } from "@/lib/company";
+import { plannerWaiting } from "@/lib/planner-waiting";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // LINE SHEETS (mig 190) — the index.
-// GET  → the company's sheets (client, release, version, counts), newest first.
+// GET  → the company's sheets (client, release, version, counts, and what's
+//        waiting on each: lib/planner-waiting), newest first.
 //        Archived sheets (mig 211) only with ?archived=1, and then only those.
 //        ?client=<id> → instead, that client's building releases with no
 //        sheet yet (the New-sheet picker).
@@ -49,7 +51,8 @@ export async function GET(req: NextRequest) {
       if (v) c[v]++;
     }
   }
-  return NextResponse.json({ sheets: sheets.map(s => ({ ...s, client_name: s.clients?.name || null, clients: undefined, _counts: counts[s.id] || zero() })) });
+  const waiting = archived ? {} : await plannerWaiting(db, sheets.map(s => ({ id: s.id, client_id: s.client_id, hpd_seen_at: s.hpd_seen_at || null })));
+  return NextResponse.json({ sheets: sheets.map(s => ({ ...s, client_name: s.clients?.name || null, clients: undefined, _counts: counts[s.id] || zero(), waiting: (waiting as any)[s.id] || null })) });
 }
 
 export async function POST(req: NextRequest) {

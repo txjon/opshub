@@ -44,6 +44,9 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   if (!(await ownSheet(admin(), params.id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const full = await loadFull(admin(), params.id);
   if (!full) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  // HPD has it open: what the client did up to now is seen (the Planners
+  // list's "new from the client", mig 230)
+  await admin().from("line_sheets").update({ hpd_seen_at: new Date().toISOString() } as never).eq("id", params.id);
   return NextResponse.json(full);
 }
 

@@ -159,7 +159,10 @@ export function AppShell({
     const swapped = swapV2Nav(items);
     const studioFiltered = STUDIO_UNDER_DEV ? swapped.filter((i: any) => !STUDIO_HIDDEN_HREFS.includes(i.href)) : swapped;
     // Retired pages and parked mockups don't earn nav rows.
-    return studioFiltered.filter((i: any) => !/retired/i.test(i.label) && !/mockup/i.test(i.label));
+    return studioFiltered.filter((i: any) => !/retired/i.test(i.label) && !/mockup/i.test(i.label))
+      // the Planners list is design's home (Dec 5 2026); the /studio grant
+      // still guards it, and old /studio deep links keep working until it retires
+      .map((i: any) => i.href === "/studio" ? { ...i, href: "/studio/line-sheets", label: "Planners" } : i);
   };
   // The House leads Labs — the team's daily driver comes first.
   const NAV_FIRST: Record<string, string> = { labs: "/house" };
