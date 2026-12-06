@@ -4732,6 +4732,48 @@ export type Database = {
           { foreignKeyName: "qb_tokens_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] }
         ];
       };
+      release_changes: {
+        Row: {
+          id: string;
+          company_id: string | null;
+          release_id: string;
+          slot_id: string | null;
+          name: string | null;
+          what: string;
+          actor: string;
+          at: string;
+          emailed_at: string | null;
+          acked_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          company_id?: string | null;
+          release_id: string;
+          slot_id?: string | null;
+          name?: string | null;
+          what: string;
+          actor: string;
+          at?: string;
+          emailed_at?: string | null;
+          acked_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          company_id?: string | null;
+          release_id?: string;
+          slot_id?: string | null;
+          name?: string | null;
+          what?: string;
+          actor?: string;
+          at?: string;
+          emailed_at?: string | null;
+          acked_at?: string | null;
+        };
+        Relationships: [
+          { foreignKeyName: "release_changes_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] },
+          { foreignKeyName: "release_changes_release_id_fkey"; columns: ["release_id"]; isOneToOne: false; referencedRelation: "releases"; referencedColumns: ["id"] }
+        ];
+      };
       release_items: {
         Row: {
           id: string;
@@ -4788,6 +4830,7 @@ export type Database = {
           overage_pct: number;
           line_sheet_item_id: string | null;
           added_by: string | null;
+          sizes: string[] | null;
         };
         Insert: {
           id?: string;
@@ -4810,6 +4853,7 @@ export type Database = {
           overage_pct?: number;
           line_sheet_item_id?: string | null;
           added_by?: string | null;
+          sizes?: string[] | null;
         };
         Update: {
           id?: string;
@@ -4832,6 +4876,7 @@ export type Database = {
           overage_pct?: number;
           line_sheet_item_id?: string | null;
           added_by?: string | null;
+          sizes?: string[] | null;
         };
         Relationships: [
           { foreignKeyName: "release_slots_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] },
