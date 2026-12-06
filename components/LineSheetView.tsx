@@ -468,7 +468,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     </div>
   );
   const relSection = (x: typeof relChips[number]) => (
-    <section key={x.id} style={{ marginTop: 30 }}>
+    <section key={x.id} className="lsx-sec">
       <h2 style={{ fontSize: 16, fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.02em", margin: 0, color: C.text }}>{x.name}</h2>
       <div style={{ fontSize: 11.5, color: C.faint, marginTop: 4 }}>
         {[x.r.target_live_date ? `live ${day(x.r.target_live_date)}` : "", x.spots ? `${x.entries.length - x.spots} of ${x.entries.length} filled` : `${x.entries.length} piece${x.entries.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
@@ -513,6 +513,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   return (
     <div style={{ fontFamily: C.font, color: C.text }}>
       <style dangerouslySetInnerHTML={{ __html: `
+        .lsx-sec{margin-top:30px}
+        .lsx-sec~.lsx-sec{margin-top:44px;padding-top:30px;border-top:1px solid ${C.line}}
         .lsx-filters{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;margin:22px -18px 0;padding:0 18px;background:rgba(10,10,10,.94);backdrop-filter:blur(10px);border-bottom:1px solid ${C.line2}}
         .lsx-chips{flex:1;min-width:0;display:flex;gap:22px;overflow-x:auto;scrollbar-width:none}.lsx-chips::-webkit-scrollbar{display:none}
         @media(min-width:641px){.lsx-filters{top:${stickyTop}px}}
@@ -537,7 +539,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       {!(groups.length > 1 || relChips.length > 0) && layoutSwitch && <div style={{ display: "flex", marginTop: 16 }}>{layoutSwitch}</div>}
       {activeRel ? relSection(activeRel) : active === null ? relChips.map(relSection) : null}
       {!activeRel && groups.filter(g => active === null || g.id === active).map(g => (
-        <section key={g.id} style={{ marginTop: 30 }}>
+        <section key={g.id} className="lsx-sec">
           <h2 style={{ fontSize: 16, fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.02em", margin: 0, color: C.text }}>{g.name}</h2>
           {g.hint && <div style={{ fontSize: 11.5, color: C.faint, marginTop: 4 }}>{g.hint}</div>}
           {staff?.arrange
