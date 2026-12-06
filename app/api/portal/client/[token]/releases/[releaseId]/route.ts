@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { isPipelineSlot, isCardSlot, isOpenSlot, briefApproved } from "@/lib/release-lanes";
+import { isCardSlot, isOpenSlot, briefApproved } from "@/lib/release-lanes";
 import { hubClientLookup } from "@/lib/hub-client";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { logPlannerEvent } from "@/lib/planner-events";
+import { plannerLink, releaseMailLines, mailDay } from "@/lib/release-mail";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// PATCH → rename / retarget / submit (building→ready, gate: every slot's
-//         idea approved + at least one slot). Submit emails production@.
+// PATCH → rename / redate / mark Final (building→ready, gate: every slot's
+//         idea approved + at least one slot). Final emails the store build
+//         (lib/internal-mail release_final); a rename or new date on a Final
+//         release is logged like any change after Final (release_changes).
 // DELETE → remove a still-building release.
 
 function admin() {
@@ -51,10 +54,6 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
       const { data: slots } = await db.from("release_slots")
         .select("id, item_id, line_id, art_briefs(state), line_sheet_items(client_verdict, dropped)").eq("release_id", (release as any).id);
       if (!(slots || []).length) return NextResponse.json({ error: "Add at least one item first" }, { status: 400 });
-      // re-runs count as NEW lines (they need a fresh run) — only true
-      // pipeline slots are "already in flight"
-      (release as any)._newLines = (slots || []).filter((s: any) => !isPipelineSlot(s)).length;
-      (release as any)._pipeLines = (slots || []).filter((s: any) => isPipelineSlot(s)).length;
       // a board card (mig 217) is ready when it's As is; a Change is still art in progress
       // an open spot is never ready: it has nothing in it yet
       const unready = (slots || []).filter((s: any) => !s.item_id && (isOpenSlot(s) ? true : isCardSlot(s) ? s.line_sheet_items?.client_verdict !== "asis" || !!s.line_sheet_items?.dropped : !briefApproved(s.art_briefs?.state))).length;
@@ -68,18 +67,31 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
     const { error } = await db.from("releases").update(updates).eq("id", (release as any).id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+    // already Final: a new name or date is a change the store has to follow
+    if ((release as any).status === "ready") {
+      const r = release as any, log: string[] = [];
+      if (updates.title && updates.title !== r.title) log.push(`release renamed from ${r.title}`);
+      if (updates.target_live_date !== undefined && (updates.target_live_date || null) !== (r.target_live_date || null)) log.push(`opens ${mailDay(r.target_live_date) || "no date"} → ${mailDay(updates.target_live_date) || "no date"}`);
+      if (updates.window_close_date !== undefined && (updates.window_close_date || null) !== (r.window_close_date || null)) log.push(`closes ${mailDay(r.window_close_date) || "no date"} → ${mailDay(updates.window_close_date) || "no date"}`);
+      if (log.length) {
+        const { error: lErr } = await db.from("release_changes").insert(log.map(what => ({ release_id: r.id, slot_id: null, name: null, what, actor: "client" })) as never);
+        if (lErr) console.error("[release changes] not logged:", r.id, lErr.message);
+      }
+    }
+
     if (updates.status === "ready") {
       try {
         const { sendInternalMail } = await import("@/lib/internal-mail");
         await sendInternalMail({
-          kind: "drop_ready",
+          kind: "release_final",
           client: (client as any).name,
           title: updates.title || (release as any).title,
-          targetLive: (release as any).target_live_date || null,
-          newLines: (release as any)._newLines || 0,
-          pipeLines: (release as any)._pipeLines || 0,
+          opens: mailDay((release as any).target_live_date),
+          closes: mailDay((release as any).window_close_date),
+          link: await plannerLink(db, (client as any).id),
+          lines: await releaseMailLines(db, (release as any).id),
         });
-      } catch {}
+      } catch (e: any) { console.error("[release final] mail:", e?.message); }
     }
     return NextResponse.json({ success: true });
   } catch (e: any) {

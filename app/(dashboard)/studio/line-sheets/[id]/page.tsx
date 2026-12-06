@@ -578,7 +578,13 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
           Drop mockups anywhere on this page, or <button onClick={() => fileIn.current?.click()} style={{ background: "none", border: "none", padding: 0, color: H.blue, cursor: "pointer", fontSize: 13, fontFamily: H.font, textDecoration: "underline" }}>pick files</button>. They land in Ideas, named by file.
         </div>
       )}
-      <LineSheetView items={view} stamp={data} save={saveFromView} onSettled={() => { load(); }} readOnly={!!sheet.archived_at} head={null} releases={rels} staff={{
+      <LineSheetView items={view} stamp={data} save={saveFromView} onSettled={() => { load(); }} readOnly={!!sheet.archived_at} head={null} releases={rels}
+        lineSizes={async (r, slotId, sizes) => {
+          const j = await fetch(`/api/drops/${r.id}/slots`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slotId, sizes }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));
+          if (!j.error) await loadRels();
+          return j.error || null;
+        }}
+        staff={{
         selected,
         onSelect: (id, shift) => { if (!justDragged.current) toggleSel(id, shift); },
         numberOf: v => { const it = raw.get(v.id); return it ? noOf(it) : null; },
@@ -587,6 +593,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
           onSpot,
           onRemove: (r, spot) => { void spotCall(r.id, { removeSpot: spot.id }); },
           onAdd: r => setAddFor(r),
+          onAck: r => { void spotCall(r.id, { ack: true }); },
           onRenameLine: async (r, ln, name) => {
             setErr("");
             const j = await fetch(`/api/drops/${r.id}/slots`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slotId: ln.id, format: name }) }).then(x => x.json()).catch(() => ({ error: "That didn't save. Check your connection and try again." }));

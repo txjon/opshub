@@ -70,7 +70,14 @@ export default function LineSheetTab({ params }: { params: { token: string } }) 
   return (
     <div style={{ maxWidth: 1100, margin: "0 auto", padding: "26px 18px 90px" }}>
       <LineSheetView items={items} stamp={data} save={save} onSettled={failed => { if (failed || reloadAfter.current) { reloadAfter.current = false; load(); setSchedKey(k => k + 1); } }} stickyTop={52}
-        releases={releases} addToRelease={{ add: addToRelease, addable: releases.filter(r => r.status === "building").map(r => r.id) }} addLines={r => setCatalogFor(r)} head={<>
+        releases={releases} addToRelease={{ add: addToRelease, addable: releases.filter(r => r.status === "building" || r.status === "ready").map(r => r.id) }} addLines={r => setCatalogFor(r)}
+        lineSizes={async (r, slotId, sizes) => {
+          const res = await fetch(`/api/portal/client/${token}/releases/${r.id}/slots`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slotId, sizes }) }).catch(() => null);
+          const j = res ? await res.json().catch(() => ({})) : { error: "That didn't save. Check your connection and try again." };
+          if (res?.ok) { load(); setSchedKey(k => k + 1); }
+          return res?.ok ? null : (j?.error || "That didn't save");
+        }}
+        head={<>
         {/* no name of its own (Jon, Nov 27): it's his planner */}
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <h1 style={{ flex: 1, fontSize: "clamp(26px,4.5vw,40px)", fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.02em", margin: 0, fontFamily: C.font, color: C.text }}>Planner</h1>

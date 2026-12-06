@@ -42,7 +42,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
     const slotsByRelease: Record<string, any[]> = {};
     if (ids.length) {
       const { data: slots } = await db.from("release_slots")
-        .select("id, release_id, brief_id, line_id, format, retail, model, line_notes, sold_units, qtys, qtys_confirmed_at, item_id, sort_order, added_by, line_sheet_item_id, art_briefs(title, state), line_sheet_items(sheet_id, name, item_no, images, client_verdict, dropped)")
+        .select("id, release_id, brief_id, line_id, format, retail, model, line_notes, sizes, sold_units, qtys, qtys_confirmed_at, item_id, sort_order, added_by, line_sheet_item_id, art_briefs(title, state), line_sheet_items(sheet_id, name, item_no, images, client_verdict, dropped)")
         .in("release_id", ids)
         .order("sort_order", { ascending: true });
       // a board card's face = only art he has been shown (lib/line-sheets publishedFace)
@@ -63,7 +63,8 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
           itemId: s.item_id || null,
           rerun: isRerunLineId(s.line_id),
           product: isProductLineId(s.line_id),
-          open: isOpenLineId(s.line_id),   // an open spot: format = what goes there, notes = his idea
+          open: isOpenLineId(s.line_id),
+          sizes: s.sizes || null,   // the sizes it comes in (mig 229)   // an open spot: format = what goes there, notes = his idea
           ideaTitle: s.art_briefs?.title || null,
           briefState: s.art_briefs?.state || null,
           // item-sourced lines are real by definition — always ready

@@ -14,6 +14,9 @@
 import { Resend } from "resend";
 
 const FALLBACK = "production@housepartydistro.com";
+// Release emails (Final + changes after it) go to jon@ only while the flow is
+// being proven (Jon, Dec 5 2026); EMAIL_RELEASES sets the real list later.
+const RELEASE_TO = (process.env.EMAIL_RELEASES || "jon@housepartydistro.com").split(",").map(x => x.trim()).filter(Boolean);
 export const DEPT = {
   labs: process.env.EMAIL_LABS || FALLBACK,
   distro: process.env.EMAIL_DISTRO || FALLBACK,
@@ -37,7 +40,8 @@ export type InternalEvent =
       amount: number; paidTotal: number; invoiceTotal: number;
       items: { name: string; units: number }[];
       stage: "needs_pos" | "in_motion" | "complete" }
-  | { kind: "drop_ready"; client: string; title: string; targetLive?: string | null; newLines: number; pipeLines: number }
+  | { kind: "release_final"; client: string; title: string; opens: string | null; closes: string | null; link: string; lines: { name: string; sizes: string[] | null; retail: number | null }[] }
+  | { kind: "release_changes"; releases: { client: string; title: string; link: string; changes: { name: string | null; what: string; actor: "client" | "hpd" }[] }[] }
   | { kind: "idea_greenlit"; client: string; title: string; door: "order" | "later"; productCount: number; jobId?: string | null; jobNumber?: string | null }
   | { kind: "product_run"; client: string; title: string; units: number; jobId: string; jobNumber: string }
   | { kind: "lab_order_request"; client: string; title: string; blank?: string | null; qty?: number | null; note?: string | null }
@@ -269,52 +273,34 @@ DO THIS:
 
 DONE WHEN: the quote is sent. They committed with quantities — treat it same-day.`,
       };
-    case "drop_ready": {
-      const launchOnly = e.newLines === 0;
-      const prodOnly = e.pipeLines === 0;
-      const to = launchOnly ? [DEPT.ecomm, DEPT.distro]
-        : prodOnly ? [DEPT.labs]
-        : [DEPT.labs, DEPT.ecomm, DEPT.distro];
-      const head = `${e.client} handed over a drop: "${e.title}"${e.targetLive ? ` — target live ${e.targetLive}` : ""}.`;
-      const body = launchOnly
-        ? `All ${e.pipeLines} lines are ALREADY IN THE PIPELINE — no new production. This is a launch.
-
-ECOMM — DO THIS:
-1. Open the releases board: ${APP}/drops — the sheet shows every line with art, retail, and landing state
-2. Build the Shopify listings from the lineup (art + retail are on each line)
-3. Watch the landed counter on the sheet — launch prep finishes when it reads all-landed
-4. Launch day: flip the products live, then hit "Mark launched" on the board
-
-WAREHOUSE — DO THIS:
-Receive the landings as normal — this release sells from those goods. The drops sheet shows which lines are still inbound.
-
-DONE WHEN: products are live and the board says Launched.`
-        : prodOnly
-        ? `All ${e.newLines} lines are NEW — this drop brings in production.
-
-DO THIS:
-1. Open the releases board: ${APP}/drops — the lineup shows every line with the client's retail + notes
-2. Cost each line and get the quote back to them
-3. When production numbers are in: ✂ Cut the drop — it births the job with their quantities
-
-DONE WHEN: the drop is cut and the job is in the pipeline.`
-        : `${e.pipeLines} lines are in the pipeline (launch work) + ${e.newLines} NEW lines (production work). Two lanes, one drop:
-
-LABS — cost the ${e.newLines} new line${e.newLines === 1 ? "" : "s"}; cutting births their job: ${APP}/drops
-ECOMM — build listings for the pipeline lines; watch landings; Mark launched when live
-WAREHOUSE — receive the landings as normal
-
-DONE WHEN: new lines are cut AND the pipeline lines are launched.`;
+    // A release marked Final (Dec 5 2026): the starting gun for the store
+    // build. Its changes after this come as release_changes (batched by
+    // api/cron/release-changes); Got it on the Planner clears them.
+    case "release_final": {
+      const when = [e.opens ? `opens ${e.opens}` : "no open date", e.closes ? `closes ${e.closes}` : ""].filter(Boolean).join(", ");
+      const noSizes = e.lines.filter(l => !(l.sizes || []).length).length;
       return {
-        to: Array.from(new Set(to)),
-        subject: launchOnly
-          ? `Drop ready to LAUNCH — "${e.title}" (${e.client}) — no new production`
-          : prodOnly
-          ? `Drop ready to COST — "${e.title}" (${e.client}) — ${e.newLines} new lines`
-          : `Drop ready — "${e.title}" (${e.client}) — launch + production`,
-        text: `${head}
+        to: RELEASE_TO,
+        subject: `${e.client} marked "${e.title}" Final: set up the store`,
+        text: `${e.client} marked "${e.title}" Final (${when}). Set up the store from this lineup:
 
-${body}`,
+${e.lines.map(l => `- ${l.name}: ${(l.sizes || []).length ? (l.sizes || []).join(" ") : "NO SIZES YET"}${l.retail != null ? ` · $${l.retail}` : ""}`).join("\n")}
+${noSizes ? `\n${noSizes} line${noSizes === 1 ? " has" : "s have"} no sizes yet. Get them before the listings go up.\n` : ""}
+Changes are still allowed until it goes live. Each one comes in a change email and shows on the Planner until you tap "Got it, store matches".
+
+${e.link}`,
+      };
+    }
+    case "release_changes": {
+      const n = e.releases.reduce((a, r) => a + r.changes.length, 0);
+      return {
+        to: RELEASE_TO,
+        subject: e.releases.length === 1 ? `"${e.releases[0].title}" changed after Final (${e.releases[0].client})` : `${e.releases.length} Final releases changed`,
+        text: `${n} change${n === 1 ? "" : "s"} to ${e.releases.length === 1 ? "a release" : "releases"} already marked Final. Update the store, then tap "Got it, store matches" on the Planner.
+
+${e.releases.map(r => `${r.client} · ${r.title}
+${r.changes.map(c => `- ${c.name || "The release"}: ${c.what}${c.actor === "hpd" ? " (HPD)" : ""}`).join("\n")}
+${r.link}`).join("\n\n")}`,
       };
     }
   }

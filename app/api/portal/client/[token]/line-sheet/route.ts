@@ -48,7 +48,8 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
     sheet: { id: sheet.id, title: sheet.title, status: sheet.status },
     version: view.version,
     items: view.items,
-    releases: releases.map(r => ({ ...r, cardIds: r.cardIds.filter(id => shown.has(id)) })),
+    // the change log is HPD's (the store build), never his
+    releases: releases.map(r => ({ ...r, changes: undefined, cardIds: r.cardIds.filter(id => shown.has(id)) })),
   });
 }
 

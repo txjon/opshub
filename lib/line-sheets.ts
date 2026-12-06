@@ -167,23 +167,33 @@ export async function clientSheetView(db: Db, sheet: { id: string; current_versi
 // cards and open spots in order: the release sections at the top of the
 // board (Dec 2026).
 export const OPEN_RELEASE = ["building", "ready", "live", "closed"];
-export type BoardRelease = { id: string; title: string; status: string; target_live_date: string | null; cardIds: string[]; lineup: BoardLine[] };
-// one place on a release's lineup, as the board shows it: a card, or an open spot
-export type BoardLine = { cardId: string } | { open: { id: string; format: string; note: string | null } }
+export type BoardRelease = {
+  id: string; title: string; status: string; target_live_date: string | null; window_close_date: string | null;
+  cardIds: string[]; lineup: BoardLine[];
+  // a Final release's changes the store doesn't match yet (mig 229): HPD's eyes only
+  changes?: ReleaseChange[];
+};
+export type ReleaseChange = { id: string; name: string | null; what: string; actor: "client" | "hpd"; at: string };
+// one place on a release's lineup, as the board shows it: a card, or an open
+// spot. slotId + sizes: the line itself (the sizes it comes in, mig 229).
+export type BoardLine = { cardId: string; slotId: string; sizes: string[] | null } | { open: { id: string; format: string; note: string | null } }
   | { line: ReleaseLine };
 // any other line on the release (Dec 2026): a catalog re-run, a
 // piece already in production, a Studio idea. Shown on the board, managed on
 // the release (the Schedule / /drops).
-export type ReleaseLine = { id: string; name: string; kind: "rerun" | "made" | "idea"; note: string | null; thumb: string | null };
+export type ReleaseLine = { id: string; name: string; kind: "rerun" | "made" | "idea"; note: string | null; thumb: string | null; sizes: string[] | null };
 export async function boardReleases(db: Db, clientId: string): Promise<BoardRelease[]> {
-  const { data: rels } = await db.from("releases").select("id, title, status, target_live_date, created_at")
+  const { data: rels } = await db.from("releases").select("id, title, status, target_live_date, window_close_date, created_at")
     .eq("client_id", clientId).in("status", OPEN_RELEASE).order("created_at", { ascending: false });
   const ids = ((rels || []) as any[]).map(r => r.id);
   const onIt: Record<string, string[]> = {};
   const lineup: Record<string, BoardLine[]> = {};
+  const changes: Record<string, ReleaseChange[]> = {};
   if (ids.length) {
+    const { data: ch } = await db.from("release_changes").select("id, release_id, name, what, actor, at").in("release_id", ids).is("acked_at", null).order("at").range(0, 999);
+    for (const c of (ch || []) as any[]) (changes[c.release_id] ||= []).push({ id: c.id, name: c.name, what: c.what, actor: c.actor, at: c.at });
     // every line, in lineup order: board cards, open spots, and the rest
-    const { data: slots } = await db.from("release_slots").select("id, release_id, line_id, item_id, brief_id, line_sheet_item_id, format, line_notes, sort_order, items!release_slots_item_id_fkey(name)")
+    const { data: slots } = await db.from("release_slots").select("id, release_id, line_id, item_id, brief_id, line_sheet_item_id, format, line_notes, sizes, sort_order, items!release_slots_item_id_fkey(name)")
       .in("release_id", ids).order("sort_order").range(0, 4999);
     const all = (slots || []) as any[];
     // a made line's face: its item's newest mockup / proof / print file
@@ -203,7 +213,7 @@ export async function boardReleases(db: Db, clientId: string): Promise<BoardRele
     }
     for (const x of all) {
       const l = String(x.line_id || "");
-      if (x.line_sheet_item_id) { (onIt[x.release_id] ||= []).push(x.line_sheet_item_id); (lineup[x.release_id] ||= []).push({ cardId: x.line_sheet_item_id }); continue; }
+      if (x.line_sheet_item_id) { (onIt[x.release_id] ||= []).push(x.line_sheet_item_id); (lineup[x.release_id] ||= []).push({ cardId: x.line_sheet_item_id, slotId: x.id, sizes: x.sizes || null }); continue; }
       if (l.startsWith("open:")) { (lineup[x.release_id] ||= []).push({ open: { id: x.id, format: x.format || "Open", note: x.line_notes || null } }); continue; }
       const kind: ReleaseLine["kind"] = l.startsWith("rerun:") ? "rerun" : x.item_id ? "made" : "idea";
       const src = srcOf(x);
@@ -211,8 +221,9 @@ export async function boardReleases(db: Db, clientId: string): Promise<BoardRele
         id: x.id, name: x.format || x.items?.name || (src && srcName[src]) || "Item", kind,
         note: x.line_notes || null,
         thumb: src ? face[src] || null : null,
+        sizes: x.sizes || null,
       } });
     }
   }
-  return ((rels || []) as any[]).map(r => ({ id: r.id, title: r.title, status: r.status, target_live_date: r.target_live_date || null, cardIds: onIt[r.id] || [], lineup: lineup[r.id] || [] }));
+  return ((rels || []) as any[]).map(r => ({ id: r.id, title: r.title, status: r.status, target_live_date: r.target_live_date || null, window_close_date: r.window_close_date || null, cardIds: onIt[r.id] || [], lineup: lineup[r.id] || [], changes: changes[r.id] || [] }));
 }

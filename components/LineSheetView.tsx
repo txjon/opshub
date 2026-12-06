@@ -57,15 +57,65 @@ const GROUPS: { id: Group; name: string; hint?: string }[] = [
 // A release as the planner sees it (lib/line-sheets boardReleases). lineup =
 // its cards and open spots in order (the release sections at the top).
 export type OpenSpot = { id: string; format: string; note: string | null };
-export type ViewRelease = { id: string; title: string; status: string; target_live_date: string | null; cardIds: string[]; lineup?: ({ cardId: string } | { open: OpenSpot } | { line: ReleaseLineView })[] };
+export type ViewRelease = {
+  id: string; title: string; status: string; target_live_date: string | null; window_close_date?: string | null; cardIds: string[];
+  lineup?: ({ cardId: string; slotId?: string; sizes?: string[] | null } | { open: OpenSpot } | { line: ReleaseLineView })[];
+  changes?: { id: string; name: string | null; what: string; actor: "client" | "hpd"; at: string }[];   // HPD only: since Final, not yet in the store
+};
 // any other line on a release: a catalog re-run, a piece in production, a Studio idea
-export type ReleaseLineView = { id: string; name: string; kind: "rerun" | "made" | "idea"; note: string | null; thumb: string | null };
+export type ReleaseLineView = { id: string; name: string; kind: "rerun" | "made" | "idea"; note: string | null; thumb: string | null; sizes?: string[] | null };
+
+// THE SIZES A LINE COMES IN (mig 229, Dec 5 2026): what the store is built
+// from. Under each piece in a release; tap to pick. Both seats while it's not
+// live; HPD any time before production.
+const STD_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "OS"];
+export function SizeStrip({ sizes, editable, onSave, small }: { sizes: string[] | null | undefined; editable: boolean; onSave: (next: string[]) => Promise<string | null>; small?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [pick, setPick] = useState<string[]>([]);
+  const [custom, setCustom] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const has = (sizes || []).length > 0;
+  if (!has && !editable) return null;
+  const extras = pick.filter(z => !STD_SIZES.includes(z));
+  const toggle = (z: string) => setPick(p => p.includes(z) ? p.filter(x => x !== z) : [...p, z]);
+  const addCustom = () => { const v = custom.trim().toUpperCase().slice(0, 16); if (v && !pick.includes(v)) setPick(p => [...p, v]); setCustom(""); };
+  const chip = (z: string) => { const on = pick.includes(z); return (
+    <button key={z} onClick={() => toggle(z)} aria-pressed={on} style={{ minWidth: 48, height: 40, padding: "0 10px", borderRadius: 10, border: `1px solid ${on ? C.text : C.line}`, background: on ? C.text : "transparent", color: on ? C.bg : C.dim, fontFamily: C.mono, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>{z}</button>
+  ); };
+  return (<>
+    <button disabled={!editable} onClick={() => { setPick(sizes || []); setErr(""); setOpen(true); }} title={editable ? "The sizes it comes in" : undefined}
+      style={{ display: "block", width: "100%", textAlign: "left", marginTop: 5, padding: 0, background: "none", border: "none", cursor: editable ? "pointer" : "default", fontFamily: C.mono, fontSize: small ? 9.5 : 10.5, letterSpacing: "0.02em", color: has ? C.dim : C.amber, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+      {has ? (sizes || []).join(" ") : "+ Sizes"}
+    </button>
+    {open && (
+      <div onClick={e => { if (e.target === e.currentTarget && !busy) setOpen(false); }} style={{ position: "fixed", inset: 0, zIndex: 320, background: "rgba(0,0,0,.75)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+        <div style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 16, width: "100%", maxWidth: 380, padding: "18px 18px 16px", fontFamily: C.font, color: C.text }}>
+          <div style={{ fontSize: 14, fontWeight: 900, textTransform: "uppercase" }}>Sizes it comes in</div>
+          <div style={{ fontSize: 11.5, color: C.faint, marginTop: 4 }}>What the store gets set up with.</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 }}>{STD_SIZES.map(chip)}{extras.map(chip)}</div>
+          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+            <input value={custom} onChange={e => setCustom(e.target.value)} onKeyDown={e => { if (e.key === "Enter") addCustom(); }} placeholder="Another size (YXL, 5XL…)"
+              style={{ flex: 1, minWidth: 0, height: 40, padding: "0 12px", background: C.surface, border: `1px solid ${C.line}`, borderRadius: 10, color: C.text, fontFamily: C.font, fontSize: 13, outline: "none" }} />
+            <button onClick={addCustom} disabled={!custom.trim()} style={{ height: 40, padding: "0 14px", borderRadius: 10, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", opacity: custom.trim() ? 1 : 0.4 }}>Add</button>
+          </div>
+          {err && <div style={{ color: C.red, fontSize: 12, marginTop: 10 }}>{err}</div>}
+          <div style={{ display: "flex", gap: 10, marginTop: 16, alignItems: "center" }}>
+            <button disabled={busy} onClick={() => setOpen(false)} style={{ background: "none", border: "none", color: C.faint, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", padding: 0 }}>Cancel</button>
+            <button disabled={busy} onClick={async () => { setBusy(true); setErr(""); const e = await onSave(pick); setBusy(false); if (e) setErr(e); else setOpen(false); }}
+              style={{ marginLeft: "auto", height: 42, padding: "0 22px", borderRadius: 10, border: "none", background: C.text, color: C.bg, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer" }}>{busy ? "Saving…" : "Save"}</button>
+          </div>
+        </div>
+      </div>
+    )}
+  </>);
+}
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const day = (d: string | null) => { const m = d && /^(\d{4})-(\d{2})-(\d{2})/.exec(d); return m ? `${MON[+m[2] - 1]} ${+m[3]}` : ""; };
 // two releases can share a name (FOG has two "12-2026 Pre-Order"): the date tells them apart
 const relLabel = (r: ViewRelease, all: ViewRelease[]) => all.some(o => o.id !== r.id && o.title.trim().toLowerCase() === r.title.trim().toLowerCase()) && r.target_live_date ? `${r.title} · ${day(r.target_live_date)}` : r.title;
 
-export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, stickyTop = 0, readOnly, staff, releases = [], addToRelease, addLines }: {
+export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, stickyTop = 0, readOnly, staff, releases = [], addToRelease, addLines, lineSizes }: {
   items: ViewItem[];
   stamp: unknown;                              // changes on every fresh load (the parent's data object)
   head: React.ReactNode;                       // title, version line, note (each seat its own)
@@ -82,6 +132,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   addToRelease?: { add: (it: ViewItem, releaseId: string | null) => Promise<true | string>; addable: string[] };
   // the client's "+ Add" on a release he can still change: from his catalog (Dec 2026)
   addLines?: (r: ViewRelease) => void;
+  // a release line's sizes (mig 229), saved by the seat's own route → error or null
+  lineSizes?: (r: ViewRelease, slotId: string, sizes: string[]) => Promise<string | null>;
   staff?: {
     selected: string[];
     onSelect: (id: string, shift: boolean) => void;
@@ -101,6 +153,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       onAdd: (r: ViewRelease) => void;                         // "+ Add": from the catalog, or open spots
       onRemoveLine: (r: ViewRelease, line: ReleaseLineView) => void;
       onRenameLine: (r: ViewRelease, line: ReleaseLineView, name: string) => void;
+      onAck: (r: ViewRelease) => void;                         // Got it: the store matches the changes since Final
     };
   };
 }) {
@@ -422,9 +475,9 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   // (to add spots); the client, those with something on them or that he can
   // still add to (an empty dated target).
   const relChips = releases.map(r => {
-    const lineup = r.lineup || r.cardIds.map(cardId => ({ cardId }));
-    const entries = lineup.map(l => "open" in l ? { open: l.open } : "line" in l ? { line: l.line } : { it: items.find(i => i.id === l.cardId) })
-      .filter(e => !("it" in e) || e.it) as ({ open: OpenSpot } | { line: ReleaseLineView } | { it: ViewItem })[];
+    const lineup: NonNullable<ViewRelease["lineup"]> = r.lineup || r.cardIds.map(cardId => ({ cardId }));
+    const entries = lineup.map(l => "open" in l ? { open: l.open } : "line" in l ? { line: l.line } : { it: items.find(i => i.id === l.cardId), slotId: l.slotId, sizes: l.sizes })
+      .filter(e => !("it" in e) || e.it) as ({ open: OpenSpot } | { line: ReleaseLineView } | { it: ViewItem; slotId?: string; sizes?: string[] | null })[];
     const list = entries.flatMap(e => "it" in e ? [e.it] : []);
     const spots = entries.filter(e => "open" in e).length;
     return { id: `rel:${r.id}`, name: relLabel(r, releases), r, entries, list, spots };
@@ -462,26 +515,50 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
           : <div style={{ fontSize: tiles ? 10.5 : 14, fontWeight: 900, textTransform: "uppercase", lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: tiles ? "nowrap" : "normal" }}>{ln.name}</div>}
         <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: ln.kind === "rerun" ? C.green : C.blue, marginTop: 5 }}>{KIND[ln.kind]}</div>
         {ln.note && !tiles && <div style={{ fontSize: 11.5, color: C.dim, marginTop: 4, lineHeight: 1.4 }}>{ln.note}</div>}
+        {sizeStrip(x.r, ln.id, ln.sizes)}
       </div>
       {staff?.spots && !readOnly && <button onClick={() => staff.spots!.onRemoveLine(x.r, ln)} aria-label={`Take ${ln.name} off the release`} title="Take it off the release"
         style={{ position: "absolute", top: 6, right: 6, width: 22, height: 22, borderRadius: 999, border: "none", background: "rgba(10,10,10,.75)", color: "#fff", fontSize: 13, cursor: "pointer", lineHeight: 1 }}>×</button>}
     </div>
   );
-  const relSection = (x: typeof relChips[number]) => (
+  // sizes: both seats until it's live, HPD until production
+  const sizesEditable = (r: ViewRelease) => !readOnly && !!lineSizes && (staff ? r.status !== "cut" && r.status !== "done" : r.status === "building" || r.status === "ready");
+  const sizeStrip = (r: ViewRelease, slotId: string | undefined, sizes: string[] | null | undefined) =>
+    slotId ? <SizeStrip sizes={sizes} small={tiles} editable={sizesEditable(r)} onSave={next => lineSizes!(r, slotId, next)} /> : null;
+  // where it stands, in the words the client uses (Dec 5 2026: Final is the
+  // starting gun for the store, not a lock)
+  const STAGE: Record<string, [string, string]> = { building: ["Not final", C.amber], ready: ["Final", C.green], live: ["Live", "#fd3aa3"], closed: ["Closed", C.faint] };
+  const relSection = (x: typeof relChips[number]) => {
+    const st = STAGE[x.r.status];
+    const ch = staff ? x.r.changes || [] : [];
+    const noSizes = x.entries.filter(e => !("open" in e) && !(("line" in e ? e.line.sizes : e.sizes) || []).length).length;
+    return (
     <section key={x.id} className="lsx-sec">
+      {st && <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: st[1], marginBottom: 4 }}>{st[0]}</div>}
       <h2 style={{ fontSize: 16, fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.02em", margin: 0, color: C.text }}>{x.name}</h2>
       <div style={{ fontSize: 11.5, color: C.faint, marginTop: 4 }}>
-        {[x.r.target_live_date ? `live ${day(x.r.target_live_date)}` : "", x.spots ? `${x.entries.length - x.spots} of ${x.entries.length} filled` : `${x.entries.length} piece${x.entries.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
+        {[x.r.target_live_date ? `opens ${day(x.r.target_live_date)}` : "", x.r.window_close_date ? `closes ${day(x.r.window_close_date)}` : "", x.spots ? `${x.entries.length - x.spots} of ${x.entries.length} filled` : `${x.entries.length} piece${x.entries.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
         {x.spots > 0 && <span style={{ color: C.amber }}> · {x.spots} open</span>}
+        {noSizes > 0 && x.entries.length > x.spots && <span style={{ color: C.amber }}> · {noSizes} without sizes</span>}
       </div>
+      {ch.length > 0 && (
+        <div style={{ marginTop: 12, borderLeft: `3px solid ${C.amber}`, padding: "8px 12px", background: C.panel, borderRadius: 8, maxWidth: 640 }}>
+          <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: C.amber }}>Changed since Final · {ch.length}</div>
+          {ch.map(c => <div key={c.id} style={{ fontSize: 12, color: C.dim, marginTop: 5, lineHeight: 1.4 }}><b style={{ color: C.text }}>{c.name || "A line"}</b> {c.what}<span style={{ color: C.faint }}> · {c.actor === "client" ? "client" : "HPD"}</span></div>)}
+          {staff?.spots && !readOnly && <button onClick={() => staff.spots!.onAck(x.r)} title="The store matches these changes"
+            style={{ marginTop: 10, height: 34, padding: "0 16px", borderRadius: 8, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontFamily: C.font, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer" }}>Got it, store matches</button>}
+        </div>
+      )}
       <div style={grid}>
-        {x.entries.map(e => "open" in e ? spotTile(x, e.open) : "line" in e ? lineTile(x, e.line) : card(e.it))}
+        {x.entries.map(e => "open" in e ? spotTile(x, e.open) : "line" in e ? lineTile(x, e.line)
+          : <div key={e.it.id} style={{ minWidth: 0 }}>{card(e.it)}{sizeStrip(x.r, e.slotId, e.sizes)}</div>)}
         {!readOnly && (staff?.spots || (addLines && addToRelease?.addable.includes(x.r.id))) && (
           <button onClick={() => staff?.spots ? staff.spots.onAdd(x.r) : addLines!(x.r)} style={{ aspectRatio: "1", width: "100%", border: `2px dashed ${C.line2}`, borderRadius: tiles ? 10 : 14, background: "transparent", color: C.faint, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", cursor: "pointer" }}>+ Add</button>
         )}
       </div>
     </section>
-  );
+    );
+  };
   // Picking a group keeps the chip row in view instead of leaving the reader
   // staring at the bottom of a shorter page.
   function choose(id: string | null) {

@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useClientPortal } from "./context";
 import { C, fmtDate } from "./theme";
+import { SizeStrip } from "@/components/LineSheetView";
 import { CHAIN_DEFAULTS } from "@/lib/portal/drop-chain";
 import { lineUnits, lineState, LINE_LABELS, type LineTone } from "@/lib/release-lanes";
 import { todayPacific } from "@/lib/dates";
@@ -27,7 +28,7 @@ const TONE: Record<LineTone, string> = { green: C.green, amber: C.amber, blue: C
 const healthLine = (d: any): { text: string; color: string } => {
   switch (d.status) {
     case "building": return { text: "Not final", color: C.amber };
-    case "ready": return { text: "With us. We\u2019re costing and scheduling it.", color: C.blue };
+    case "ready": return { text: "Final", color: C.green };
     case "live": return { text: d.window_close_date ? `Selling now. Closes ${fmtDate(d.window_close_date)}.` : "Selling now.", color: "#fd3aa3" };
     case "closed": return { text: "Closed.", color: C.faint };
     case "cut":
@@ -213,7 +214,7 @@ export function ReleaseSchedule({ embedded, reloadKey, onChanged }: { embedded?:
       {embedded ? (
         <div style={{ maxWidth: 760, margin: "0 auto 18px" }}>
           <h2 style={{ fontSize: "clamp(22px,4vw,32px)", fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.02em", margin: 0 }}>Schedule</h2>
-          <div style={{ fontSize: 12.5, color: C.muted, marginTop: 6, lineHeight: 1.5 }}>Your releases. Add As is pieces from the board above, then send the release our way. We cost it, schedule it, and it goes live.</div>
+          <div style={{ fontSize: 12.5, color: C.muted, marginTop: 6, lineHeight: 1.5 }}>Your releases. Fill them from the board above and set the sizes each piece comes in. Mark one final when it&rsquo;s ready for the store; changes are still fine until it goes live.</div>
         </div>
       ) : (<>
       <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.16em", textTransform: "uppercase", color: C.faint, textAlign: "center" }}>Releases</div>
@@ -221,7 +222,7 @@ export function ReleaseSchedule({ embedded, reloadKey, onChanged }: { embedded?:
         Plan the release.
       </h1>
       <div style={{ fontSize: 14, color: C.muted, maxWidth: "52ch", lineHeight: 1.6, margin: "0 auto 26px", textAlign: "center" }}>
-        Pull what you marked As is on your planner into a release. When every piece is approved, send it our way. We cost it, schedule it, and it goes live.
+        Fill a release from your planner and set the sizes each piece comes in. Mark it final when it&rsquo;s ready for the store; changes are still fine until it goes live.
       </div>
       </>)}
 
@@ -341,6 +342,9 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
   // In-sheet confirm strip (no browser confirm() on the storefront skin).
   const [confirming, setConfirming] = useState<"submit" | "remove" | null>(null);
   const building = drop.status === "building";
+  // Final is the starting gun for the store, not a lock (Dec 5 2026): his
+  // lineup stays editable until it's live; changes reach us flagged
+  const editable = building || drop.status === "ready";
   // Lineup decides: numbers only matter for lines that need a run (ideas +
   // re-runs); an all-pipeline lineup is a launch, not a sale.
   // Drop value (Jon, Aug 24 — hybrid pipeline + pre-order drops): retail ×
@@ -380,6 +384,7 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
   const h = healthLine(drop);
   const ready = drop.slots.filter((s: any) => s.ideaApproved).length;
   const allReady = drop.slots.length > 0 && ready === drop.slots.length;
+  const noSizes = drop.slots.filter((s: any) => !s.open && !(s.sizes || []).length).length;
 
   // Candidate lines: every product line across their ideas not already slotted.
   const slotted = new Set(drop.slots.map((s: any) => `${s.briefId}|${s.lineId}`));
@@ -436,9 +441,9 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
           <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: h.color }}>{h.text}</div>
-              <input defaultValue={drop.title} readOnly={!building} aria-label="Name"
+              <input defaultValue={drop.title} readOnly={!editable} aria-label="Name"
                 onBlur={e => { const v = e.target.value.trim(); if (v && v !== drop.title) call("PATCH", "", { title: v }).then(ok => ok && onChanged(drop.id)); }}
-                style={{ display: "block", marginTop: 4, fontSize: 22, fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.01em", lineHeight: 1.15, background: "transparent", border: "none", borderBottom: building ? `1px dashed ${C.faint}` : "none", outline: "none", color: C.text, width: "100%", fontFamily: C.font, padding: "0 0 2px" }} />
+                style={{ display: "block", marginTop: 4, fontSize: 22, fontWeight: 900, textTransform: "uppercase", letterSpacing: "-0.01em", lineHeight: 1.15, background: "transparent", border: "none", borderBottom: editable ? `1px dashed ${C.faint}` : "none", outline: "none", color: C.text, width: "100%", fontFamily: C.font, padding: "0 0 2px" }} />
             </div>
             <button onClick={onClose} aria-label="Close" style={{ background: "none", border: "none", color: C.muted, fontSize: 26, cursor: "pointer", lineHeight: 1, flexShrink: 0, padding: 0 }}>×</button>
           </div>
@@ -446,7 +451,7 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
             {([["target_live_date", "Opens", false], ["window_close_date", "Closes", true]] as const).map(([key, label, optional]) => (
               <label key={key} style={{ display: "block", minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: 9.5, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: C.faint, marginBottom: 6 }}>{label}{optional && <span style={{ fontWeight: 600, letterSpacing: 0, textTransform: "none" }}> (optional)</span>}</span>
-                {building ? (
+                {editable ? (
                   <input type="date" defaultValue={drop[key] || ""} key={drop[key] || "none"}
                     min={key === "window_close_date" ? drop.target_live_date || undefined : undefined}
                     onBlur={e => { if (e.target.value !== (drop[key] || "")) call("PATCH", "", { [key]: e.target.value || null }).then(ok => ok && onChanged(drop.id)); }}
@@ -479,7 +484,7 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
           <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 12 }}>
             <h3 style={{ fontSize: 16, fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.02em", margin: 0 }}>Lineup</h3>
             <span style={{ fontFamily: C.mono, fontSize: 11, color: C.faint }}>{drop.slots.length}</span>
-            {building && drop.slots.length > 0 && <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: allReady ? C.green : C.amber }}>{ready} of {drop.slots.length} approved</span>}
+            {editable && drop.slots.length > 0 && <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: allReady ? C.green : C.amber }}>{ready} of {drop.slots.length} approved</span>}
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 14 }}>
             {drop.slots.map((s: any) => {
@@ -495,7 +500,7 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
               // one quiet line. Post-handoff: just sold (production logistics
               // are our altitude, Jon Aug 20).
               const sub = s.open ? (s.notes || "Waiting on a design")
-                : !building ? (showSold && s.soldUnits > 0 ? `sold ${Number(s.soldUnits).toLocaleString()}` : "")
+                : !editable ? (showSold && s.soldUnits > 0 ? `sold ${Number(s.soldUnits).toLocaleString()}` : "")
                 : s.rerun ? (lu.total > 0 ? `this run ${lu.total.toLocaleString()} pcs` : lastRunPcs > 0 ? `last run ${lastRunPcs.toLocaleString()} pcs` : "")
                 : s.itemId ? [lu.total > 0 ? `${lu.total.toLocaleString()} pcs` : "", pit?.eta ? landsWord(pit.eta) : ""].filter(Boolean).join(" \u00b7 ")
                 : s.ideaTitle || "";
@@ -510,14 +515,16 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
                   )}
                   {!s.open && <div style={{ marginTop: 7, fontSize: 12, fontWeight: 900, textTransform: "uppercase", lineHeight: 1.25, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={s.format || ""}>{s.format || "Item"}</div>}
                   {removed ? <div style={{ marginTop: 4, fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: C.red }}>Removed in studio</div>
-                    : building ? <div style={{ marginTop: 4, fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: TONE[meta.tone] }}>{meta.label}{s.addedBy === "hpd" ? <span style={{ color: C.faint }}>{" \u00b7 HPD"}</span> : null}</div> : null}
+                    : editable ? <div style={{ marginTop: 4, fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: TONE[meta.tone] }}>{meta.label}{s.addedBy === "hpd" ? <span style={{ color: C.faint }}>{" \u00b7 HPD"}</span> : null}</div> : null}
                   {sub && <div style={{ marginTop: 3, fontSize: 10.5, color: C.muted, lineHeight: 1.35 }}>{sub}</div>}
                   {/* retail: his to set while it's not final; read-only after */}
-                  {building && !s.open ? <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun) || !!s.cardId}
+                  {editable && !s.open ? <SlotSpecEdit slot={s} retailOnly={(!!s.itemId && !s.rerun) || !!s.cardId}
                     suggested={s.retail == null && pit?.cost != null ? Number(pit.cost) : null}
                     onSave={async (patch) => { if (await call("PATCH", "/slots", { slotId: s.id, ...patch })) onChanged(drop.id); }} />
                     : s.retail != null ? <div style={{ marginTop: 3, fontSize: 11, fontFamily: C.mono, color: C.muted }}>${s.retail}</div> : null}
-                  {building && !s.open && (
+                  {editable && !s.open && <SizeStrip sizes={s.sizes} editable onSave={async next => (await call("PATCH", "/slots", { slotId: s.id, sizes: next })) ? (onChanged(drop.id), null) : "That didn't save"} />}
+                  {!editable && s.sizes?.length ? <div style={{ marginTop: 3, fontSize: 10.5, fontFamily: C.mono, color: C.muted }}>{s.sizes.join(" ")}</div> : null}
+                  {editable && !s.open && (
                     <button disabled={busy === s.id} onClick={async () => { setBusy(s.id); if (await call("DELETE", `/slots?slotId=${s.id}`)) onChanged(drop.id); setBusy(null); }}
                       aria-label={`Take ${s.format || "it"} off`} title="Take it off"
                       style={{ position: "absolute", top: 6, right: 6, width: 24, height: 24, borderRadius: 999, border: "none", background: "rgba(10,10,10,.75)", color: "#fff", fontSize: 14, cursor: "pointer", lineHeight: 1 }}>×</button>
@@ -525,16 +532,16 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
                 </div>
               );
             })}
-            {building && !adding && (
+            {editable && !adding && (
               <button onClick={() => setAdding(true)}
                 style={{ aspectRatio: "1", width: "100%", border: `2px dashed ${C.border}`, borderRadius: 12, background: "transparent", color: C.muted, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", cursor: "pointer" }}>+ Add</button>
             )}
           </div>
-          {!drop.slots.length && !building && <div style={{ fontSize: 12.5, color: C.faint }}>Nothing on it.</div>}
+          {!drop.slots.length && !editable && <div style={{ fontSize: 12.5, color: C.faint }}>Nothing on it.</div>}
         </div>
 
         {/* ── Add lines ── */}
-        {building && adding && (
+        {editable && adding && (
           <div style={{ padding: "16px 22px 0" }}>
             <ReleasePicker
               board={boardCards.filter((c: any) => !drop.slots.some((sl: any) => sl.cardId === c.id))}
@@ -551,7 +558,7 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
         <div style={{ margin: "22px 0 0", padding: "16px 22px 20px", borderTop: `1px solid ${C.border}`, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           {building && confirming === "submit" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12, flex: 1 }}>
-              <span style={{ fontSize: 12.5, color: C.text, fontWeight: 700, lineHeight: 1.5 }}>Send &ldquo;{drop.title}&rdquo; to us as final? The lineup locks after this.</span>
+              <span style={{ fontSize: 12.5, color: C.text, fontWeight: 700, lineHeight: 1.5 }}>Mark &ldquo;{drop.title}&rdquo; final? We start setting up the store. You can still make changes until it goes live.</span>
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                 <button disabled={!!busy}
                   onClick={async () => { setBusy("submit"); if (await call("PATCH", "", { submit: true })) onChanged(drop.id); setBusy(null); setConfirming(null); }}
@@ -600,8 +607,19 @@ function DropSheet({ drop, token, briefs, committed, boardCards, pipeItems, cata
                 </button>
               </div>
               <span style={{ fontSize: 11, color: C.faint, lineHeight: 1.5 }}>
-                Saves as you go. When it&rsquo;s final, send it to us {pipelineOnly ? "to schedule the launch" : "to cost it and open the sale"}; the lineup locks from there.{!allReady && drop.slots.length > 0 ? " Every piece needs an approved design first." : ""}
+                Saves as you go. Mark it final when it&rsquo;s ready for the store; changes are still fine after that, until it goes live.{!allReady && drop.slots.length > 0 ? " Every piece needs an approved design first." : ""}{noSizes > 0 ? ` ${noSizes} piece${noSizes === 1 ? " has" : "s have"} no sizes yet.` : ""}
               </span>
+            </div>
+          )}
+          {drop.status === "ready" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: 1 }}>
+              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <span style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.5, flex: 1 }}>Final. We&rsquo;re setting up the store from this. Changes are still fine: we see each one.</span>
+                <button onClick={onClose}
+                  style={{ background: "transparent", color: C.text, border: `1px solid ${C.border}`, borderRadius: 10, padding: "12px 18px", fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font }}>
+                  Done
+                </button>
+              </div>
             </div>
           )}
           {drop.status === "cut" && (

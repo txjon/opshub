@@ -4,12 +4,14 @@
 // doctrine), ownership checks, and status guards live here only.
 //
 // Actor model — full ops parity (Jon):
-//   client — lineup edits while BUILDING; qtys while CLOSED (their step 5)
+//   client — lineup edits while BUILDING or FINAL (status "ready"); qtys
+//            while CLOSED (their step 5). His lineup locks at Live.
 //   ops    — everything, any time PRE-CUT ("we need to be able to do
 //            everything our client can do")
 import { hasRun } from "@/lib/run-gate";
 import { publishedImageIds, publishedFace } from "@/lib/line-sheets";
 import { isOpenLineId } from "@/lib/release-lanes";
+import { canonicalSize, sortSizes } from "@/lib/theme";
 
 type Db = any; // supabase service-role client
 export type SlotActor = "client" | "ops";
@@ -20,16 +22,42 @@ export const isSlotOpFail = (r: unknown): r is SlotOpFail => !!r && typeof (r as
 
 const preCut = (r: ReleaseRow) => r.status !== "cut";
 const lineupEditable = (r: ReleaseRow, actor: SlotActor) =>
-  actor === "ops" ? preCut(r) : r.status === "building";
+  actor === "ops" ? preCut(r) : r.status === "building" || r.status === "ready";
+
+// ── FINAL IS THE STARTING GUN, NOT A LOCK (Dec 5 2026, Jon: "if something
+//    is marked final and there's an 11th hour change, we have to be
+//    fluid"). Every change to a Final release is logged (release_changes,
+//    mig 229): the change email batches them (api/cron/release-changes) and
+//    they stay flagged until HPD's Got it says the store matches. ─────────
+const isFinal = (r: ReleaseRow) => r.status === "ready";
+async function lineName(db: Db, slotId: string): Promise<string | null> {
+  const { data } = await db.from("release_slots").select("format, line_sheet_items(name), items!release_slots_item_id_fkey(name)").eq("id", slotId).maybeSingle();
+  return (data as any)?.format || (data as any)?.line_sheet_items?.name || (data as any)?.items?.name || null;
+}
+async function logChange(db: Db, release: ReleaseRow, actor: SlotActor, slotId: string | null, name: string | null, what: string): Promise<void> {
+  if (!isFinal(release)) return;
+  // a log failure never undoes the change it describes; it says so in the log
+  const { error } = await db.from("release_changes").insert({ release_id: release.id, slot_id: slotId, name, what, actor: actor === "client" ? "client" : "hpd" } as never);
+  if (error) console.error("[release changes] not logged:", release.id, what, error.message);
+}
+// the sizes a line comes in: canonical spellings, the house order, no repeats
+export function cleanSizes(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out = Array.from(new Set(raw.map(x => canonicalSize(String(x || "").trim()).slice(0, 16)).filter(Boolean))).slice(0, 30);
+  return out.length ? sortSizes(out) : null;
+}
+const sizeText = (z: string[] | null | undefined) => (z && z.length ? z.join(" ") : "none");
 
 // ── POST: add a line. { cardId } a board card (mig 217) · and the older lanes: { briefId, lineId } spec line ·
 //    { briefId } direct studio pull · { itemId } pipeline · { itemId,
 //    rerun: true } catalog re-run (must have actually run). ──────────────
-export async function addSlot(
-  db: Db, release: ReleaseRow,
-  body: { briefId?: string; lineId?: string; itemId?: string; rerun?: boolean; productId?: string; cardId?: string; name?: string },
-  actor: SlotActor,
-): Promise<SlotOpFail | { slotId: string }> {
+type AddBody = { briefId?: string; lineId?: string; itemId?: string; rerun?: boolean; productId?: string; cardId?: string; name?: string };
+export async function addSlot(db: Db, release: ReleaseRow, body: AddBody, actor: SlotActor): Promise<SlotOpFail | { slotId: string }> {
+  const out = await addSlotRaw(db, release, body, actor);
+  if (!isSlotOpFail(out)) await logChange(db, release, actor, out.slotId, await lineName(db, out.slotId), "added");
+  return out;
+}
+async function addSlotRaw(db: Db, release: ReleaseRow, body: AddBody, actor: SlotActor): Promise<SlotOpFail | { slotId: string }> {
   if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
   const { briefId, lineId, itemId, rerun, productId, cardId } = body;
   const { count } = await db.from("release_slots").select("id", { count: "exact", head: true }).eq("release_id", release.id);
@@ -208,6 +236,7 @@ export async function addOpenSlots(
   }));
   const { error } = await db.from("release_slots").insert(rows);
   if (error) return fail(error.message, 500);
+  await logChange(db, release, actor, null, format, n === 1 ? "open spot added" : `${n} open spots added`);
   return { added: n };
 }
 
@@ -240,27 +269,38 @@ export async function removeSlot(
 ): Promise<SlotOpFail | { ok: true }> {
   if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
   if (actor === "client" && await isOpenRow(db, release, slotId)) return fail("Open spots are HPD's", 403);
-  await db.from("release_slots").delete().eq("id", String(slotId || "")).eq("release_id", release.id);
+  const name = isFinal(release) ? await lineName(db, String(slotId || "")) : null;
+  const { data: gone } = await db.from("release_slots").delete().eq("id", String(slotId || "")).eq("release_id", release.id).select("id");
+  if ((gone || []).length) await logChange(db, release, actor, null, name, "taken off");
   return { ok: true };
 }
 
 // ── PATCH: spec (format/retail) or per-size qtys ───────────────────────
 export async function patchSlot(
   db: Db, release: ReleaseRow,
-  body: { slotId?: string; qtys?: Record<string, unknown>; format?: unknown; retail?: unknown },
+  body: { slotId?: string; qtys?: Record<string, unknown>; format?: unknown; retail?: unknown; sizes?: unknown },
   actor: SlotActor,
 ): Promise<SlotOpFail | { ok: true }> {
-  const { slotId, qtys, format, retail } = body;
+  const { slotId, qtys, format, retail, sizes } = body;
   if (!slotId) return fail("Missing slot", 400);
   if (actor === "client" && await isOpenRow(db, release, slotId)) return fail("Open spots are HPD's", 403);
-  if (format !== undefined || retail !== undefined) {
+  if (format !== undefined || retail !== undefined || sizes !== undefined) {
     if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
     const patch: Record<string, any> = {};
     if (format !== undefined) patch.format = String(format || "").trim().slice(0, 120) || null;
     if (retail !== undefined) patch.retail = retail === null || retail === "" ? null : Math.max(0, Math.round(Number(retail) * 100) / 100 || 0);
+    if (sizes !== undefined) patch.sizes = cleanSizes(sizes);
+    const { data: was } = await db.from("release_slots").select("format, retail, sizes").eq("id", String(slotId)).eq("release_id", release.id).maybeSingle();
+    if (!was) return fail("Line not found", 404);
     const { error } = await db.from("release_slots").update(patch)
       .eq("id", String(slotId)).eq("release_id", release.id);
     if (error) return fail(error.message, 500);
+    if (isFinal(release)) {
+      const w = was as any, now = await lineName(db, String(slotId));
+      if ("format" in patch && (patch.format || null) !== (w.format || null)) await logChange(db, release, actor, String(slotId), now, `renamed from ${w.format || "no name"}`);
+      if ("retail" in patch && (patch.retail ?? null) !== (w.retail == null ? null : Number(w.retail))) await logChange(db, release, actor, String(slotId), now, `retail ${w.retail != null ? `$${w.retail}` : "none"} → ${patch.retail != null ? `$${patch.retail}` : "none"}`);
+      if ("sizes" in patch && sizeText(patch.sizes) !== sizeText(w.sizes)) await logChange(db, release, actor, String(slotId), now, `sizes ${sizeText(w.sizes)} → ${sizeText(patch.sizes)}`);
+    }
     return { ok: true };
   }
   // Numbers: the client's step is after the sale closes; ops any time pre-cut.

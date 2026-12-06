@@ -22,6 +22,7 @@ export const dynamic = "force-dynamic";
 //        { format, note?, count } } adds them · { releaseId, fill: { slotId,
 //        cardId } } puts a card in one · { releaseId, removeSpot: slotId }.
 // POST → { newRelease: { title, date? } } an empty release, a dated target.
+// POST → { releaseId, ack: true } the store matches its changes since Final.
 const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
 async function guard(id: string) {
@@ -43,6 +44,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const g = await guard(params.id); if ("res" in g) return g.res;
   const { db, sheet } = g;
   const b = await req.json().catch(() => ({} as any));
+  // Got it: the store matches every change since Final (mig 229)
+  if (b.ack) {
+    const { data: rel } = await db.from("releases").select("id").eq("id", String(b.releaseId || "")).eq("client_id", sheet.client_id).maybeSingle();
+    if (!rel) return NextResponse.json({ error: "Release not found" }, { status: 404 });
+    const { error } = await db.from("release_changes").update({ acked_at: new Date().toISOString() } as never).eq("release_id", (rel as any).id).is("acked_at", null);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  }
   // an empty, dated release: a target to build toward (Dec 2026)
   if (b.newRelease) {
     const title = String(b.newRelease.title || "").trim().slice(0, 120);
