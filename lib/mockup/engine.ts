@@ -73,8 +73,12 @@ export function prepareArt(img: HTMLImageElement, knockOut: boolean) {
   ctx.drawImage(img, 0, 0);
   const id = ctx.getImageData(0, 0, w, h);
   const p = id.data;
-  let solidBackground = true;
-  for (let i = 3; i < p.length; i += 4) if (p[i] < 250) { solidBackground = false; break; }
+  // solid = (nearly) nothing see-through. A sliver is allowed: a page that
+  // isn't a whole number of pixels (a PDF drawn to size) leaves a hairline
+  // of half-clear pixels on one edge, and that hid the knock-out (Dec 7 2026)
+  let clear = 0;
+  for (let i = 3; i < p.length; i += 4) if (p[i] < 250) clear++;
+  const solidBackground = clear <= (w + h) * 2;
   const bg = solidBackground ? cornerColor(p, w, h) : null;
   if (knockOut && bg) {
     // soft edge: fully clear within 7 of the background, ramp out to 30 so anti-aliasing stays smooth
@@ -101,7 +105,8 @@ export function prepareArt(img: HTMLImageElement, knockOut: boolean) {
 // that runs off the edge leaves no corner to read).
 function cornerColor(p: Uint8ClampedArray, w: number, h: number): [number, number, number] {
   const at = (x: number, y: number): [number, number, number] => { const i = (y * w + x) * 4; return [p[i], p[i + 1], p[i + 2]]; };
-  const cs = [at(1, 1), at(w - 2, 1), at(1, h - 2), at(w - 2, h - 2)];
+  const k = Math.min(4, Math.floor(Math.min(w, h) / 4));   // in from the edge, past any hairline
+  const cs = [at(k, k), at(w - 1 - k, k), at(k, h - 1 - k), at(w - 1 - k, h - 1 - k)];
   const near = (a: number[], b: number[]) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) <= 10;
   for (const c of cs) if (cs.filter(o => near(c, o)).length >= 3) return c;
   return [255, 255, 255];
