@@ -318,11 +318,27 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
   // a saved mockup lands in working files; the tool stays open for the next colorway
   // toCard: it becomes the picture of the card the folder was opened from (a swap: same card, same releases)
   const mockupCard = anchor && !anchor.dropped && (anchor.images || []).length && !artLocked(anchor) && !archived ? anchor : null;
-  const saveMockup = async (file: File, toCard?: boolean) => {
+  // the card it's an option of: any card on the board (an As is card too: a new blank is a new card, its art untouched)
+  const optionCard = anchor && !anchor.dropped && !archived ? anchor : null;
+  const cardLabel = (c: any) => numberOf(c) ? `#${numberOf(c)}` : c.name || "the card";
+  const saveMockup = async (file: File, then?: { card: true } | { option: string }): Promise<string | void> => {
     const up = await fileOne(file);
-    if (toCard && mockupCard && up.picture) await patchItem({ id: mockupCard.id, replaceImage: { at: 0, driveId: up.picture, name: file.name } });
+    let said: string | void = undefined;
+    if (then && "card" in then && mockupCard && up.picture) {
+      const r = await patchItem({ id: mockupCard.id, replaceImage: { at: 0, driveId: up.picture, name: file.name } });
+      const live = (r?.item?.images || []).some((i: any) => i.live && i.driveId === up.picture);
+      said = live ? `It's ${cardLabel(mockupCard)}'s picture now, live: the client sees it in the release and is asked again.` : `It's ${cardLabel(mockupCard)}'s picture now. The client sees it after you publish.`;
+    }
+    if (then && "option" in then && optionCard && up.picture) {
+      const r = await fetch(`${api}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ optionOf: optionCard.id, images: [{ driveId: up.picture, name: file.name, cardName: then.option }] }) }).then(x => x.json()).catch(() => ({ error: "Couldn't add the option" }));
+      if (r.error) throw new Error(`Saved to working files, but ${r.error}`);
+      const rel: string[] = r.releases || [];
+      said = rel.length ? `${then.option} is on the board${r.live ? " and live" : ""}, beside ${cardLabel(optionCard)}, in ${rel.join(" and ")}.` : `${then.option} is on the board beside ${cardLabel(optionCard)}. The client sees it after you publish.`;
+    }
     await load(); await onChanged();
+    return said;
   };
+  const optionStart = (() => { const n = optionCard?.name || name || ""; const k = n.lastIndexOf(" - "); return n ? (k > 0 ? n.slice(0, k) : n) + " - " : ""; })();
   const togglePick = (id: string) => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
 
   // drag plumbing: working files carry their ids; desktop files carry Files
@@ -589,7 +605,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
           </div>
         )}
 
-        {mocking && <MockupStudio designName={name} clientName={clientName} sources={mockupSources} onClose={() => setMocking(false)} onSave={saveMockup} onCard={mockupCard ? (numberOf(mockupCard) ? `#${numberOf(mockupCard)}` : mockupCard.name || "the card") : null} />}
+        {mocking && <MockupStudio designName={name} clientName={clientName} sources={mockupSources} onClose={() => setMocking(false)} onSave={saveMockup} onCard={mockupCard ? cardLabel(mockupCard) : null} optionName={optionCard ? optionStart : null} />}
 
         {/* bring another card in as a variant of this design (tap again to send it back out) */}
         {bringing && (

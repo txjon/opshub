@@ -113,17 +113,23 @@ async function pdfToPng(file: Blob): Promise<Blob> {
   } finally { doc.destroy(); }
 }
 
-export function MockupStudio({ designName, clientName, sources, onClose, onSave, onCard }: {
+export function MockupStudio({ designName, clientName, sources, onClose, onSave, onCard, optionName }: {
   designName: string;
   clientName: string;
   sources: MockupSource[];                 // what can go on the shirt: the card's pictures + the folder's
   onClose: () => void;
-  onSave: (file: File, toCard?: boolean) => Promise<void>;   // into the folder's working files; toCard = and it's the card's picture now
+  // into the folder's working files; and then: the card's picture now, or a
+  // new card beside it (another blank: one blank = one card, Dec 7 2026).
+  // Returns what happened, said plainly.
+  onSave: (file: File, then?: { card: true } | { option: string }) => Promise<string | void>;
   // the card the folder was opened from, when its picture can be swapped:
   // new art for a card is the normal loop (a Change ask), so it's one button,
   // not a drop on the right spot (Jon, Dec 7 2026: a mis-drop split a card
   // out of its release). The card keeps its number, answer and releases.
   onCard?: string | null;
+  // another blank option of that card: the name the new card starts with
+  // (its design name and " - ", the blank goes after)
+  optionName?: string | null;
 }) {
   const isMobile = useIsMobile();
   const garment = GARMENTS[0];
@@ -293,14 +299,17 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave,
     const view = mode === "pair" ? "front and back" : mode;
     return `${designName} mockup ${view} ${named || shirt.slice(1)}.png`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ");
   };
+  const bigBtn: React.CSSProperties = { width: "100%", padding: "14px 0", borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font };
   const blob = () => new Promise<Blob>((res, rej) => outRef.current ? outRef.current.toBlob(b => b ? res(b) : rej(new Error("Couldn't make the picture")), "image/png") : rej(new Error("Nothing to save yet")));
-  async function save(toCard = false) {
+  const [naming, setNaming] = useState<string | null>(null);   // the new option's name, while it's being typed
+  async function save(then?: { card: true } | { option: string }) {
     if (saving) return;
-    setSaving(true); setStatus({ text: toCard ? `Saving and putting it on ${onCard}…` : "Saving to the folder…" });
+    setSaving(true); setStatus({ text: then && "card" in then ? `Putting it on ${onCard}…` : then ? "Adding the option…" : "Saving to the folder…" });
     try {
       const b = await blob();
-      await onSave(new File([b], outName(), { type: "image/png" }), toCard);
-      setStatus({ text: toCard ? `It's ${onCard}'s picture now. The client sees it after you publish.` : `Saved to working files: ${outName()}` });
+      const said = await onSave(new File([b], outName(), { type: "image/png" }), then);
+      if (then && "option" in then) setNaming(null);
+      setStatus({ text: said || `Saved to working files: ${outName()}` });
     } catch (e: any) {
       setStatus({ text: e?.message || "That didn't save. Check your connection and try again.", bad: true });
     } finally { setSaving(false); }
@@ -449,22 +458,38 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave,
           <div style={{ flex: 1, overflowY: isMobile ? "visible" : "auto", padding: "16px 18px 6px" }}>{panel}</div>
           <div style={{ padding: "12px 18px calc(14px + env(safe-area-inset-bottom, 0px))", borderTop: `1px solid ${C.line2}`, display: "grid", gap: 8, position: isMobile ? "sticky" : "static", bottom: 0, background: C.panel }}>
             {status && <div role={status.bad ? "alert" : "status"} style={{ fontSize: 12, color: status.bad ? C.red : C.dim, overflowWrap: "anywhere" }}>{status.text}</div>}
-            {onCard && (
-              <button onClick={() => save(true)} disabled={saving || !views || !hasAny}
-                style={{ width: "100%", padding: "14px 0", borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font, opacity: saving || !hasAny ? 0.5 : 1 }}>
-                {saving ? "Saving…" : `Save as ${onCard}'s picture`}
-              </button>
+            {(onCard || optionName != null) && naming == null && (
+              <div style={{ display: "grid", gridTemplateColumns: onCard && optionName != null ? "1fr 1fr" : "1fr", gap: 8 }}>
+                {onCard && <button onClick={() => save({ card: true })} disabled={saving || !views || !hasAny} title={`This mockup becomes ${onCard}'s picture: same card, same answer, same releases`}
+                  style={{ ...bigBtn, opacity: saving || !hasAny ? 0.5 : 1 }}>{saving ? "Saving…" : `Use on ${onCard}`}</button>}
+                {optionName != null && <button onClick={() => setNaming(optionName)} disabled={saving || !views || !hasAny} title="Another blank of the same art: its own card, right beside it, in the same releases"
+                  style={{ ...bigBtn, background: "transparent", color: C.text, border: `1.5px solid ${C.amber}`, opacity: saving || !hasAny ? 0.5 : 1 }}>New blank option</button>}
+              </div>
             )}
-            <button onClick={() => save()} disabled={saving || !views || !hasAny}
-              style={onCard
-                ? { width: "100%", padding: "12px 0", borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontSize: 12, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font, opacity: saving || !hasAny ? 0.5 : 1 }
-                : { width: "100%", padding: "14px 0", borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font, opacity: saving || !hasAny ? 0.5 : 1 }}>
-              {saving ? "Saving…" : onCard ? "Just save to the folder" : "Save to the folder"}
-            </button>
+            {naming != null && (
+              <div style={{ display: "grid", gap: 8 }}>
+                <label style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: C.dim }}>Name it for the blank</label>
+                <input autoFocus value={naming} onChange={e => setNaming(e.target.value)} placeholder="e.g. Fear the Darkness Tee - Comfort Colors"
+                  onKeyDown={e => { if (e.key === "Enter" && naming.trim()) save({ option: naming.trim() }); if (e.key === "Escape") { e.stopPropagation(); setNaming(null); } }}
+                  onFocus={e => { const el = e.currentTarget; el.setSelectionRange(el.value.length, el.value.length); }}
+                  style={{ width: "100%", boxSizing: "border-box", padding: "11px 12px", borderRadius: 10, border: `1px solid ${C.line}`, background: C.bg, color: C.text, fontFamily: C.font, fontSize: 14, fontWeight: 700 }} />
+                <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: 8 }}>
+                  <button onClick={() => setNaming(null)} disabled={saving} style={{ background: "none", border: "none", color: C.dim, fontFamily: C.font, fontSize: 12, fontWeight: 700, cursor: "pointer", padding: "0 10px" }}>Cancel</button>
+                  <button onClick={() => save({ option: naming.trim() })} disabled={saving || !naming.trim()} style={{ ...bigBtn, opacity: saving || !naming.trim() ? 0.5 : 1 }}>{saving ? "Adding…" : "Add the option"}</button>
+                </div>
+              </div>
+            )}
+            {!(onCard || optionName != null) && (
+              <button onClick={() => save()} disabled={saving || !views || !hasAny} style={{ ...bigBtn, opacity: saving || !hasAny ? 0.5 : 1 }}>{saving ? "Saving…" : "Save to the folder"}</button>
+            )}
+            <div style={{ display: "flex", justifyContent: "center", gap: 18 }}>
+              {(onCard || optionName != null) && <button onClick={() => save()} disabled={saving || !views || !hasAny}
+                style={{ background: "none", border: "none", color: C.dim, fontFamily: C.font, fontSize: 12, fontWeight: 700, cursor: "pointer", padding: 4 }}>Just save to the folder</button>}
             <button onClick={download} disabled={!views || !hasAny}
               style={{ background: "none", border: "none", color: C.dim, fontFamily: C.font, fontSize: 12, fontWeight: 700, cursor: "pointer", padding: 4 }}>
               Download PNG
             </button>
+            </div>
           </div>
         </div>
       </div>

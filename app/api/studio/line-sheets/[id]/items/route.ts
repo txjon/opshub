@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { studioUser, lineSheetInCompany } from "@/lib/studio-access";
 import { createClient as createAdmin } from "@supabase/supabase-js";
-import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, artLocked } from "@/lib/line-sheets";
+import { newImageId, publishedImageIds, verdictPatch, SETTABLE_VERDICTS, artLocked, inPlanningRelease, liveArtPatch } from "@/lib/line-sheets";
+import { addOptionLines, passOutOfReleases } from "@/lib/release-slot-ops";
 import { orderNumbers } from "@/lib/planner-order";
 import { cardsIn, folderHolds, foldFolder, dropEmptyFolder } from "@/lib/planner-folders";
 
@@ -66,6 +67,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   // it and get their own numbers, so they stay on the client's sheet instead
   // of vanishing until the next publish. Plain uploads stay drafts (added_in null).
   let from: any = null;
+  // optionOf = another blank for a card (lib/release-slot-ops addOptionLines):
+  // a draft in its folder, right after it, in its releases
+  let optionOf: any = null;
+  if (b.optionOf) {
+    const { data } = await db.from("line_sheet_items").select("id, sort, brief_id, dropped, added_in").eq("id", String(b.optionOf)).eq("sheet_id", params.id).maybeSingle();
+    if (!data || (data as any).dropped) return NextResponse.json({ error: "That card isn't on the board" }, { status: 404 });
+    optionOf = data;
+  }
   if (b.splitFrom) {
     const { data } = await db.from("line_sheet_items").select("id, added_in, sort, images, brief_id, item_no, order_job_id").eq("id", b.splitFrom).eq("sheet_id", params.id).maybeSingle();
     if (!data) return NextResponse.json({ error: "Card not found" }, { status: 404 });
@@ -77,8 +86,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (!imgs.length) return NextResponse.json({ error: from ? "Nothing to split" : "No images" }, { status: 400 });
   const { data: sheetRow } = await db.from("line_sheets").select("current_version, client_id").eq("id", params.id).maybeSingle();
   // a card's design must be this client's
-  let briefId: string | null = from?.brief_id || null;
-  if (!from && b.briefId) {
+  let briefId: string | null = from?.brief_id || optionOf?.brief_id || null;
+  if (!from && !optionOf && b.briefId) {
     const { data: brief } = await db.from("art_briefs").select("id, client_id").eq("id", String(b.briefId)).maybeSingle();
     if (!brief || (brief as any).client_id !== (sheetRow as any)?.client_id) return NextResponse.json({ error: "That folder isn't this client's" }, { status: 400 });
     briefId = (brief as any).id;
@@ -89,9 +98,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   // a split: just after its source (sorts are spaced by 10, so they fit; a
   // tie still orders by id); a fresh upload on a live sheet: above
   // everything; otherwise after everything
-  const sortAt = (k: number) => from ? (Number(from.sort) || 0) + 1 + k : live ? edgeSort - imgs.length + k : edgeSort + 1 + k;
+  const sortAt = (k: number) => from ? (Number(from.sort) || 0) + 1 + k : optionOf ? (Number(optionOf.sort) || 0) + 1 + k : live ? edgeSort - imgs.length + k : edgeSort + 1 + k;
+  // an option of a card on a release goes live with it (lib/line-sheets releaseLive)
+  const liveOption = !!optionOf && optionOf.added_in != null && await inPlanningRelease(db, optionOf.id);
   let nextNo = 0;
-  if (from?.added_in != null) {
+  if (from?.added_in != null || liveOption) {
     const { data: maxNo } = await db.from("line_sheet_items").select("item_no").eq("sheet_id", params.id).not("item_no", "is", null).order("item_no", { ascending: false }).limit(1).maybeSingle();
     nextNo = (((maxNo as any)?.item_no) || 0) + 1;
   }
@@ -102,8 +113,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     // (a folder can name it instead: a file called by an id gets the folder's name)
     name: from ? null : (String(i.cardName || "").trim().slice(0, 140) || String(i.name || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim().slice(0, 140) || null), sort: sortAt(k),
     // a split keeps a pending Replace's stand-in, so the client still sees a picture
-    images: [{ id: newImageId(), driveId: String(i.driveId), name: i.name || null, ...(Number(i.size) > 0 ? { size: Number(i.size) } : {}), ...(from && i.replaces?.driveId ? { replaces: { driveId: String(i.replaces.driveId), name: i.replaces.name || null, ...(i.replaces.fromClient ? { fromClient: true } : {}) } } : {}), ...(from && i.fromClient ? { fromClient: true } : {}) }],
+    images: [{ id: newImageId(), driveId: String(i.driveId), name: i.name || null, ...(liveOption ? { live: true } : {}), ...(Number(i.size) > 0 ? { size: Number(i.size) } : {}), ...(from && i.replaces?.driveId ? { replaces: { driveId: String(i.replaces.driveId), name: i.replaces.name || null, ...(i.replaces.fromClient ? { fromClient: true } : {}) } } : {}), ...(from && i.fromClient ? { fromClient: true } : {}) }],
     ...(from?.added_in != null ? { added_in: from.added_in, item_no: nextNo++ } : {}),
+    ...(liveOption ? { added_in: (sheetRow as any)?.current_version || 1, item_no: nextNo++ } : {}),
     ...(briefId ? { brief_id: briefId } : {}),
   }));
   const { data, error } = await db.from("line_sheet_items").insert(rows as never).select("*");
@@ -116,8 +128,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       return NextResponse.json({ error: trimErr.message }, { status: 500 });
     }
   }
+  // an option joins its card's releases, right after it
+  let releases: string[] = [];
+  if (optionOf) for (const it of (data || []) as any[]) releases = await addOptionLines(db, optionOf.id, it.id);
   await db.from("line_sheets").update({ updated_at: new Date().toISOString() } as never).eq("id", params.id);
-  return NextResponse.json({ items: data });
+  return NextResponse.json({ items: data, releases, live: liveOption });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
@@ -216,8 +231,14 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const published = await publishedImageIds(db, params.id);
     // (a picture the client shared keeps that mark as the stand-in: lib/line-sheets publishedImageIds)
     const shown = published.has(old.driveId) ? { driveId: old.driveId, name: old.name || null, ...(old.fromClient ? { fromClient: true } : {}) } : old.replaces || null;
-    imgs[at] = { id: newImageId(), driveId: String(r.driveId), name: r.name || null, ...(Number(r.size) > 0 ? { size: Number(r.size) } : {}), ...(shown ? { replaces: shown } : {}) };
+    // on a release being planned it's live: he sees it now, asked again
+    const live = (item as any).added_in != null && await inPlanningRelease(db, b.id);
+    imgs[at] = { id: newImageId(), driveId: String(r.driveId), name: r.name || null, ...(Number(r.size) > 0 ? { size: Number(r.size) } : {}), ...(live ? { live: true } : shown ? { replaces: shown } : {}) };
     patch.images = imgs;
+    if (live) {
+      const { data: sh } = await db.from("line_sheets").select("current_version").eq("id", params.id).maybeSingle();
+      Object.assign(patch, liveArtPatch(item as any, (sh as any)?.current_version || 1));
+    }
   }
   if (patch.images) {
     const locked = await lockOf(item, patch.images);
@@ -257,6 +278,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const { error } = await db.from("line_sheet_items").update(patch as never).eq("id", b.id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   }
+  // a Pass takes it out of the releases being planned; the card stays (Passed)
+  if (b.verdict === "pass" && (item as any).client_verdict !== "pass") await passOutOfReleases(db, b.id, "ops");
   await db.from("line_sheets").update({ updated_at: new Date().toISOString() } as never).eq("id", params.id);
   const { data: fresh } = await db.from("line_sheet_items").select("*").eq("id", b.id).maybeSingle();
   return NextResponse.json({ item: fresh || null });

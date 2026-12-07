@@ -4,6 +4,7 @@ import { hubClientLookup } from "@/lib/hub-client";
 import { clientSheetView, clientBoard, boardReleases, verdictPatch, SETTABLE_VERDICTS, noteIsStale } from "@/lib/line-sheets";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { logPlannerEvent } from "@/lib/planner-events";
+import { passOutOfReleases } from "@/lib/release-slot-ops";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -105,5 +106,7 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
   if (failed) return failed;
   const was = (item as any).client_verdict || null;
   if (!staff && (was !== v || (note && note !== (item as any).client_note))) await logPlannerEvent(db, { sheet_id: sheet.id, item_id: b.itemId, kind: "verdict", from_verdict: was, to_verdict: v, note: note || null });
+  // a Pass takes it out of the releases being planned (the card stays, Passed)
+  if (v === "pass" && was !== "pass") await passOutOfReleases(db, b.itemId, staff ? "ops" : "client");
   return NextResponse.json({ ok: true, verdict: v });
 }

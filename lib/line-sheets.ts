@@ -112,6 +112,8 @@ export async function publishedImageIds(db: Db, sheetId: string): Promise<Set<st
   for (const v of (data || []) as any[]) for (const it of v.snapshot?.items || []) for (const img of it.images || []) ids.add(img.driveId);
   for (const it of (rows || []) as any[]) for (const img of it.images || []) {
     if (img?.fromClient && img.driveId) ids.add(img.driveId);
+    // went live with a release card, no publish (lib/line-sheets releaseLive)
+    if (img?.live && img.driveId) ids.add(img.driveId);
     // HPD replaced his picture before a publish: it's still what he sees
     if (img?.replaces?.fromClient && img.replaces.driveId) ids.add(img.replaces.driveId);
   }
@@ -127,6 +129,29 @@ export function publishedFace(images: SheetImage[] | null | undefined, published
     if (img?.replaces?.driveId && published.has(img.replaces.driveId)) return img.replaces.driveId;
   }
   return null;
+}
+
+// RELEASES ARE LIVE WORK (Jon, Dec 7 2026: "Releases should update without a
+// publish. It's live work, while the rest of the planner is internal planning
+// and gathering until a publish"). A card on a release still being planned
+// (Not final / Final) shows the client new art and new blank options at
+// once: its pictures carry live: true (publishedImageIds counts them), with
+// the badges and the re-ask a publish would have given. Everything else on
+// the board waits for the publish.
+export const PLANNING_RELEASE = ["building", "ready"];
+export async function inPlanningRelease(db: Db, cardId: string): Promise<boolean> {
+  const { count } = await db.from("release_slots").select("id, releases!inner(status)", { count: "exact", head: true })
+    .eq("line_sheet_item_id", cardId).in("releases.status", PLANNING_RELEASE);
+  return (count || 0) > 0;
+}
+// new art on a release card, live: UPDATED for him (he hasn't seen this
+// version), asked again like a publish would (his answer clears; a Change's
+// note reads as about the old picture: noteIsStale)
+export function liveArtPatch(item: { client_verdict?: string | null; client_note?: string | null; client_note_version?: number | null }, version: number): Record<string, any> {
+  const patch: Record<string, any> = { updated_in: version, client_seen_version: null };
+  if (item.client_verdict) Object.assign(patch, verdictPatch(null, "hpd", version));
+  if (item.client_note) patch.client_note_version = Math.min(item.client_note_version ?? version, version - 1);
+  return patch;
 }
 
 // The client's board: his one live line sheet (mig 218 enforces one

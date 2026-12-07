@@ -266,14 +266,60 @@ export async function fillOpenSlot(
 
 // ── DELETE: remove a line ─────────────────────────────────────────────
 export async function removeSlot(
-  db: Db, release: ReleaseRow, slotId: string, actor: SlotActor,
+  db: Db, release: ReleaseRow, slotId: string, actor: SlotActor, what = "taken off",
 ): Promise<SlotOpFail | { ok: true }> {
   if (!lineupEditable(release, actor)) return fail("This release is locked", 409);
   if (actor === "client" && await isOpenRow(db, release, slotId)) return fail("Open spots are HPD's", 403);
   const name = isFinal(release) ? await lineName(db, String(slotId || "")) : null;
   const { data: gone } = await db.from("release_slots").delete().eq("id", String(slotId || "")).eq("release_id", release.id).select("id");
-  if ((gone || []).length) await logChange(db, release, actor, null, name, "taken off");
+  if ((gone || []).length) await logChange(db, release, actor, null, name, what);
   return { ok: true };
+}
+
+// ── BLANK OPTIONS (Dec 7 2026, Jon: an idea graduates into a release, then
+//    gets developed there: art tweaks, "real mockup options with different
+//    blanks"; he can pick two, like On The Side). One blank = one card (the
+//    jersey rule). An option is born from a card already in a release, as a
+//    draft in the same folder, and joins the same releases right after it:
+//    HPD sees it at once, the client once it's published (the client payloads
+//    skip unpublished cards). He answers each: As is keeps it, Pass takes it
+//    out (passOutOfReleases). Only releases still being planned. ─────────
+const PLANNING = ["building", "ready"];
+export async function addOptionLines(db: Db, anchorCardId: string, optionCardId: string): Promise<string[]> {
+  const { data: slots } = await db.from("release_slots").select("id, release_id, sort_order, releases!inner(id, client_id, status, company_id, title)")
+    .eq("line_sheet_item_id", anchorCardId).in("releases.status", PLANNING);
+  const joined: string[] = [];
+  for (const s of (slots || []) as any[]) {
+    const r = s.releases as ReleaseRow & { title: string };
+    const at = Number(s.sort_order) || 0;
+    // make room right after the card it's an option of
+    const { data: after } = await db.from("release_slots").select("id, sort_order").eq("release_id", r.id).gt("sort_order", at);
+    for (const x of (after || []) as any[]) await db.from("release_slots").update({ sort_order: Number(x.sort_order) + 1 } as never).eq("id", x.id);
+    const { data: card } = await db.from("line_sheet_items").select("name").eq("id", optionCardId).single();
+    const { data: row, error } = await db.from("release_slots").insert({
+      company_id: r.company_id || null, release_id: r.id, brief_id: null,
+      line_id: `card:${optionCardId}`, line_sheet_item_id: optionCardId,
+      format: (card as any)?.name || null, retail: null, model: null, added_by: "hpd", sort_order: at + 1,
+    } as never).select("id").single();
+    if (error) { if (!/duplicate|unique/i.test(error.message)) throw new Error(error.message); continue; }
+    await logChange(db, r, "ops", (row as any).id, (card as any)?.name || null, "option added");
+    joined.push(r.title);
+  }
+  return joined;
+}
+// A Pass takes a card out of the releases still being planned. The card
+// stays on the board under Passed with its folder and art (Jon: "I'd hate to
+// lose this work in the event he ever wants to call it back"): answer it
+// again and add it back.
+export async function passOutOfReleases(db: Db, cardId: string, actor: SlotActor): Promise<string[]> {
+  const { data: slots } = await db.from("release_slots").select("id, releases!inner(id, client_id, status, company_id, title)")
+    .eq("line_sheet_item_id", cardId).in("releases.status", PLANNING);
+  const left: string[] = [];
+  for (const s of (slots || []) as any[]) {
+    const out = await removeSlot(db, s.releases, s.id, actor, "passed, out of the release");
+    if (!isSlotOpFail(out)) left.push(s.releases.title);
+  }
+  return left;
 }
 
 // ── PATCH: spec (format/retail) or per-size qtys ───────────────────────
