@@ -12,7 +12,9 @@ import { useIsMobile } from "@/lib/useIsMobile";
 import { GARMENTS, type MockupSide, type Placement } from "@/lib/mockup/templates";
 import { loadView, loadImage, prepareArt, renderView, composeSingle, composeStagger, artBox, artHeight, type LoadedView, type ArtLayer } from "@/lib/mockup/engine";
 
-export type MockupSource = { driveId: string; name: string };
+// pdf: vector art (Illustrator exports): drawn by pdf.js at full size on a
+// see-through page, instead of Drive's small preview flattened on white
+export type MockupSource = { driveId: string; name: string; pdf?: boolean };
 // what outName() writes, so the folder can keep saved mockups out of the art picker
 export const MOCKUP_OUTPUT = / mockup (front|back|front and back) [^/]*\.png$/i;
 
@@ -87,10 +89,29 @@ function Slider({ label, value, min, max, shown, track, onChange, onReset }: { l
 
 type Picked = {
   driveId: string; name: string;
-  img: HTMLImageElement; solidBackground: boolean; knockOut: boolean;
+  img: HTMLImageElement; solidBackground: boolean; background: string | null; knockOut: boolean;
   layer: ArtLayer;
 };
 type Mode = MockupSide | "pair";
+
+// A PDF's first page as a PNG: the art's longest edge at 3000px, on a
+// transparent page so only the ink lands on the shirt (an artboard filled
+// white stays white; "Remove the background" handles that like any flat file).
+async function pdfToPng(file: Blob): Promise<Blob> {
+  // legacy build: the modern one uses JS Safari doesn't ship yet (PdfCanvasPreview)
+  const pdfjs: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  if (!pdfjs.GlobalWorkerOptions.workerSrc) pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/legacy/build/pdf.worker.min.mjs`;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  try {
+    const page = await doc.getPage(1);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: 3000 / Math.max(base.width, base.height) });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
+    await page.render({ canvasContext: canvas.getContext("2d")!, viewport, background: "rgba(0,0,0,0)" }).promise;
+    return await new Promise<Blob>((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error("Couldn't draw the PDF")), "image/png"));
+  } finally { doc.destroy(); }
+}
 
 export function MockupStudio({ designName, clientName, sources, onClose, onSave }: {
   designName: string;
@@ -131,11 +152,12 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
   }, [onClose, saving]);
 
   // the ORIGINAL file (no thumb=1: a resized thumbnail comes back flattened on white)
-  const original = (driveId: string) => {
+  const original = (driveId: string, pdf = false) => {
     let p = images.current.get(driveId);
     if (!p) {
       p = fetch(`/api/files/thumbnail?id=${encodeURIComponent(driveId)}`)
         .then(r => { if (!r.ok) throw new Error(); return r.blob(); })
+        .then(b => pdf ? pdfToPng(b) : b)
         .then(b => loadImage(URL.createObjectURL(b)));
       images.current.set(driveId, p);
       p.catch(() => images.current.delete(driveId));
@@ -148,15 +170,15 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
   async function pick(s: MockupSource, onto: MockupSide = side) {
     setStatus({ text: `Loading ${s.name}…` });
     try {
-      const img = await original(s.driveId);
-      const { canvas, solidBackground } = prepareArt(img, true);
+      const img = await original(s.driveId, !!s.pdf);
+      const { canvas, solidBackground, background } = prepareArt(img, true);
       setArt(a => {
         const prev = a[onto];
         const layer: ArtLayer = { src: canvas, cx: 0, cy: 0, w: 0, ink: prev?.layer.ink ?? "original", hue: prev?.layer.hue ?? 0, opacity: prev?.layer.opacity ?? 1, look: "opaque" };
         // a swapped file keeps the spot and width it replaces
         Object.assign(layer, prev ? { cx: prev.layer.cx, w: prev.layer.w, cy: prev.layer.cy - artHeight(prev.layer) / 2 + artHeight({ src: canvas, w: prev.layer.w }) / 2 }
           : place(layer, onto === "front" ? garment.placements.fullFront : garment.placements.fullBack));
-        return { ...a, [onto]: { driveId: s.driveId, name: s.name, img, solidBackground, knockOut: true, layer } };
+        return { ...a, [onto]: { driveId: s.driveId, name: s.name, img, solidBackground, background, knockOut: true, layer } };
       });
       setStatus(null);
     } catch {
@@ -307,11 +329,12 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
                 style={{ aspectRatio: "1", borderRadius: 8, border: `1.5px dashed ${C.line}`, background: "transparent", color: C.dim, fontFamily: C.font, fontSize: 10.5, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.06em", cursor: "pointer" }}>None</button>
             )}
           </div>
-        ) : <div style={{ fontSize: 12.5, color: C.faint }}>No pictures in this folder yet. Add a PNG of the art to working files, then come back.</div>}
+        ) : <div style={{ fontSize: 12.5, color: C.faint }}>No pictures in this folder yet. Add a PNG or PDF of the art to working files, then come back.</div>}
         {cur?.solidBackground && (
           <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10, fontSize: 12.5, color: C.dim, cursor: "pointer" }}>
             <input type="checkbox" checked={cur.knockOut} onChange={e => setKnockOut(e.target.checked)} />
-            This file has a white background. Remove the white
+            <span style={{ width: 14, height: 14, borderRadius: 3, background: cur.background || "#fff", border: `1px solid ${C.line}`, flex: "none" }} />
+            {cur.background === "rgb(255,255,255)" ? "This file has a white background. Remove the white" : "This file has a solid background. Remove it"}
           </label>
         )}
         {cur && (

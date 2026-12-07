@@ -61,8 +61,11 @@ export async function loadView(spec: ViewSpec): Promise<LoadedView> {
 }
 
 // Art as picked → a canvas cropped to its visible pixels. `solidBackground`
-// says the file had no transparency (a flat export on white); `knockOut`
-// then turns near-white transparent, so one ink and the shirt color work.
+// says the file had no transparency (a flat export); `knockOut` then turns
+// the background color transparent, so one ink and the shirt color work.
+// The background is the corners' color: white for most exports, or the
+// shirt color a designer drew under the art (Dec 6 2026: FOG's Humankind
+// PDFs sit on charcoal). `background` is it as CSS, null when see-through.
 export function prepareArt(img: HTMLImageElement, knockOut: boolean) {
   const w = img.naturalWidth, h = img.naturalHeight;
   const c = makeCanvas(w, h);
@@ -72,24 +75,36 @@ export function prepareArt(img: HTMLImageElement, knockOut: boolean) {
   const p = id.data;
   let solidBackground = true;
   for (let i = 3; i < p.length; i += 4) if (p[i] < 250) { solidBackground = false; break; }
-  if (knockOut && solidBackground) {
-    // soft edge: fully clear above 248, ramp down to 225 so anti-aliasing stays smooth
+  const bg = solidBackground ? cornerColor(p, w, h) : null;
+  if (knockOut && bg) {
+    // soft edge: fully clear within 7 of the background, ramp out to 30 so anti-aliasing stays smooth
     for (let i = 0; i < p.length; i += 4) {
-      const lo = Math.min(p[i], p[i + 1], p[i + 2]);
-      if (lo >= 248) p[i + 3] = 0;
-      else if (lo > 225) p[i + 3] = Math.round(p[i + 3] * (248 - lo) / 23);
+      const d = Math.max(Math.abs(p[i] - bg[0]), Math.abs(p[i + 1] - bg[1]), Math.abs(p[i + 2] - bg[2]));
+      if (d <= 7) p[i + 3] = 0;
+      else if (d < 30) p[i + 3] = Math.round(p[i + 3] * (d - 7) / 23);
     }
     ctx.putImageData(id, 0, 0);
   }
+  const background = bg ? `rgb(${bg[0]},${bg[1]},${bg[2]})` : null;
   // crop to what shows, so the art's box is the art
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     if (p[(y * w + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   }
-  if (x1 < 0) return { canvas: c, solidBackground };
+  if (x1 < 0) return { canvas: c, solidBackground, background };
   const out = makeCanvas(x1 - x0 + 1, y1 - y0 + 1);
   out.getContext("2d")!.drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
-  return { canvas: out, solidBackground };
+  return { canvas: out, solidBackground, background };
+}
+
+// The color three of the four corners agree on; white when they don't (art
+// that runs off the edge leaves no corner to read).
+function cornerColor(p: Uint8ClampedArray, w: number, h: number): [number, number, number] {
+  const at = (x: number, y: number): [number, number, number] => { const i = (y * w + x) * 4; return [p[i], p[i + 1], p[i + 2]]; };
+  const cs = [at(1, 1), at(w - 2, 1), at(1, h - 2), at(w - 2, h - 2)];
+  const near = (a: number[], b: number[]) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) <= 10;
+  for (const c of cs) if (cs.filter(o => near(c, o)).length >= 3) return c;
+  return [255, 255, 255];
 }
 
 export const artHeight = (a: { src: HTMLCanvasElement; w: number }) => a.w * a.src.height / a.src.width;

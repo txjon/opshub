@@ -307,9 +307,12 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
   // saves ("<design> mockup front White.png") aren't art
   const mockupSources: MockupSource[] = (() => {
     const seen = new Set<string>(), out: MockupSource[] = [];
-    const add = (driveId: string | null | undefined, n: string) => { if (driveId && !seen.has(driveId) && !MOCKUP_OUTPUT.test(n)) { seen.add(driveId); out.push({ driveId, name: n }); } };
+    const add = (driveId: string | null | undefined, n: string, pdf = false) => { if (driveId && !seen.has(driveId) && !MOCKUP_OUTPUT.test(n)) { seen.add(driveId); out.push({ driveId, name: n, pdf }); } };
     for (const c of cards) for (const im of c.images || []) add(im.driveId, im.name || `${c.name || "card"}.png`);
-    for (const f of files) add(f.picture, f.picture !== f.driveId ? flatName(f.name) : f.name);
+    for (const f of files) {
+      if (f.picture) add(f.picture, f.picture !== f.driveId ? flatName(f.name) : f.name);
+      else if (f.mime === "application/pdf" || /\.pdf$/i.test(f.name)) add(f.driveId, f.name, true);   // vector art, drawn full size
+    }
     return out;
   })();
   // a saved mockup lands in working files; the tool stays open for the next colorway
