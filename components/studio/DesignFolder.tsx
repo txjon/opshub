@@ -235,7 +235,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
   // history). Its pictures stay in working files either way.
   const takeOff = async (card: any, opts: { asked?: boolean } = {}) => {
     const published = card.added_in != null;
-    if (!opts.asked && !await confirm({ title: `Take ${card.name || "this card"} off the board?`, message: published ? "It leaves the client's Planner now (kept in history). Its picture stays in Working files." : "Its picture stays in Working files, so you can put it back on the board any time.", confirmLabel: "Take it off", confirmColor: C.red })) return;
+    if (!opts.asked && !await confirm({ title: `Take ${card.name || "this card"} off the board?`, message: published ? "It leaves the client's Planner now (kept in history), and any release it's in. Its picture stays in Working files. To change its picture instead, drop the new file onto the card." : "Its picture stays in Working files, so you can put it back on the board any time.", confirmLabel: "Take it off", confirmColor: C.red })) return;
     run("Taking it off…", async () => {
       await keepPictures(card);
       let gone = false;

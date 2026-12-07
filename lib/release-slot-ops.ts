@@ -74,7 +74,8 @@ async function addSlotRaw(db: Db, release: ReleaseRow, body: AddBody, actor: Slo
     if (!card || (card as any).line_sheets?.client_id !== release.client_id || (card as any).line_sheets?.archived_at) return fail("Card not found", 404);
     // he must have SEEN its art: a published picture (an unpaired draft half
     // carries added_in but nothing he's been shown)
-    if ((card as any).dropped || (card as any).added_in == null || !publishedFace((card as any).images, await publishedImageIds(db, (card as any).sheet_id))) return fail("That piece isn't on the planner yet.", 409);
+    if ((card as any).dropped) return fail("That card is off the board. Put it back on first.", 409);
+    if ((card as any).added_in == null || !publishedFace((card as any).images, await publishedImageIds(db, (card as any).sheet_id))) return fail("The client hasn't seen that card yet. Publish it first.", 409);
     if ((card as any).client_verdict === "pass") return fail("A passed card doesn't go into a release", 409);
     const { data, error } = await db.from("release_slots").insert({
       company_id: release.company_id || null,
