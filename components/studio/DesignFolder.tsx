@@ -316,7 +316,13 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
     return out;
   })();
   // a saved mockup lands in working files; the tool stays open for the next colorway
-  const saveMockup = async (file: File) => { await fileOne(file); await load(); await onChanged(); };
+  // toCard: it becomes the picture of the card the folder was opened from (a swap: same card, same releases)
+  const mockupCard = anchor && !anchor.dropped && (anchor.images || []).length && !artLocked(anchor) && !archived ? anchor : null;
+  const saveMockup = async (file: File, toCard?: boolean) => {
+    const up = await fileOne(file);
+    if (toCard && mockupCard && up.picture) await patchItem({ id: mockupCard.id, replaceImage: { at: 0, driveId: up.picture, name: file.name } });
+    await load(); await onChanged();
+  };
   const togglePick = (id: string) => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
 
   // drag plumbing: working files carry their ids; desktop files carry Files
@@ -583,7 +589,7 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
           </div>
         )}
 
-        {mocking && <MockupStudio designName={name} clientName={clientName} sources={mockupSources} onClose={() => setMocking(false)} onSave={saveMockup} />}
+        {mocking && <MockupStudio designName={name} clientName={clientName} sources={mockupSources} onClose={() => setMocking(false)} onSave={saveMockup} onCard={mockupCard ? (numberOf(mockupCard) ? `#${numberOf(mockupCard)}` : mockupCard.name || "the card") : null} />}
 
         {/* bring another card in as a variant of this design (tap again to send it back out) */}
         {bringing && (

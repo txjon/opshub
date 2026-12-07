@@ -113,12 +113,17 @@ async function pdfToPng(file: Blob): Promise<Blob> {
   } finally { doc.destroy(); }
 }
 
-export function MockupStudio({ designName, clientName, sources, onClose, onSave }: {
+export function MockupStudio({ designName, clientName, sources, onClose, onSave, onCard }: {
   designName: string;
   clientName: string;
   sources: MockupSource[];                 // what can go on the shirt: the card's pictures + the folder's
   onClose: () => void;
-  onSave: (file: File) => Promise<void>;   // into the folder's working files
+  onSave: (file: File, toCard?: boolean) => Promise<void>;   // into the folder's working files; toCard = and it's the card's picture now
+  // the card the folder was opened from, when its picture can be swapped:
+  // new art for a card is the normal loop (a Change ask), so it's one button,
+  // not a drop on the right spot (Jon, Dec 7 2026: a mis-drop split a card
+  // out of its release). The card keeps its number, answer and releases.
+  onCard?: string | null;
 }) {
   const isMobile = useIsMobile();
   const garment = GARMENTS[0];
@@ -289,13 +294,13 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
     return `${designName} mockup ${view} ${named || shirt.slice(1)}.png`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ");
   };
   const blob = () => new Promise<Blob>((res, rej) => outRef.current ? outRef.current.toBlob(b => b ? res(b) : rej(new Error("Couldn't make the picture")), "image/png") : rej(new Error("Nothing to save yet")));
-  async function save() {
+  async function save(toCard = false) {
     if (saving) return;
-    setSaving(true); setStatus({ text: "Saving to the folder…" });
+    setSaving(true); setStatus({ text: toCard ? `Saving and putting it on ${onCard}…` : "Saving to the folder…" });
     try {
       const b = await blob();
-      await onSave(new File([b], outName(), { type: "image/png" }));
-      setStatus({ text: `Saved to working files: ${outName()}` });
+      await onSave(new File([b], outName(), { type: "image/png" }), toCard);
+      setStatus({ text: toCard ? `It's ${onCard}'s picture now. The client sees it after you publish.` : `Saved to working files: ${outName()}` });
     } catch (e: any) {
       setStatus({ text: e?.message || "That didn't save. Check your connection and try again.", bad: true });
     } finally { setSaving(false); }
@@ -444,9 +449,17 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
           <div style={{ flex: 1, overflowY: isMobile ? "visible" : "auto", padding: "16px 18px 6px" }}>{panel}</div>
           <div style={{ padding: "12px 18px calc(14px + env(safe-area-inset-bottom, 0px))", borderTop: `1px solid ${C.line2}`, display: "grid", gap: 8, position: isMobile ? "sticky" : "static", bottom: 0, background: C.panel }}>
             {status && <div role={status.bad ? "alert" : "status"} style={{ fontSize: 12, color: status.bad ? C.red : C.dim, overflowWrap: "anywhere" }}>{status.text}</div>}
-            <button onClick={save} disabled={saving || !views || !hasAny}
-              style={{ width: "100%", padding: "14px 0", borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font, opacity: saving || !hasAny ? 0.5 : 1 }}>
-              {saving ? "Saving…" : "Save to the folder"}
+            {onCard && (
+              <button onClick={() => save(true)} disabled={saving || !views || !hasAny}
+                style={{ width: "100%", padding: "14px 0", borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font, opacity: saving || !hasAny ? 0.5 : 1 }}>
+                {saving ? "Saving…" : `Save as ${onCard}'s picture`}
+              </button>
+            )}
+            <button onClick={() => save()} disabled={saving || !views || !hasAny}
+              style={onCard
+                ? { width: "100%", padding: "12px 0", borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontSize: 12, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font, opacity: saving || !hasAny ? 0.5 : 1 }
+                : { width: "100%", padding: "14px 0", borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontSize: 12.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", cursor: "pointer", fontFamily: C.font, opacity: saving || !hasAny ? 0.5 : 1 }}>
+              {saving ? "Saving…" : onCard ? "Just save to the folder" : "Save to the folder"}
             </button>
             <button onClick={download} disabled={!views || !hasAny}
               style={{ background: "none", border: "none", color: C.dim, fontFamily: C.font, fontSize: 12, fontWeight: 700, cursor: "pointer", padding: 4 }}>
