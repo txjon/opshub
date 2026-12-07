@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LS as C } from "@/components/LineSheetView";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { GARMENTS, type MockupSide, type Placement } from "@/lib/mockup/templates";
-import { loadView, loadImage, prepareArt, renderView, composeSingle, composeStagger, artBox, artHeight, type LoadedView, type ArtLayer } from "@/lib/mockup/engine";
+import { loadView, loadImage, prepareArt, renderView, composeSingle, composeStagger, staggerSpots, artBox, artHeight, type LoadedView, type ArtLayer } from "@/lib/mockup/engine";
 
 // pdf: vector art (Illustrator exports): drawn by pdf.js at full size on a
 // see-through page, instead of Drive's small preview flattened on white
@@ -189,10 +189,20 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
   useEffect(() => { if (views && sources.length === 1 && !art.front && !art.back) pick(sources[0], "front"); /* eslint-disable-next-line */ }, [views]);
 
   const cur = art[side];
-  const editable = mode === side && cur ? cur : null;      // drag only in that side's own view
-  const update = (fn: (l: ArtLayer) => Partial<ArtLayer>) =>
-    setArt(a => { const p = a[side]; return p ? { ...a, [side]: { ...p, layer: { ...p.layer, ...fn(p.layer) } } } : a; });
-  const resize = (w: number) => update(l => { const top = l.cy - artHeight(l) / 2; const nw = Math.max(30, Math.min(1600, w)); return { w: nw, cy: top + artHeight({ src: l.src, w: nw }) / 2 }; });
+  // where a side's shirt is in the picture (template → picture: o + t·k);
+  // null when that side isn't showing. Front + back shows both, scaled down.
+  const spotOf = (s: MockupSide): { ox: number; oy: number; k: number } | null => {
+    if (mode !== "pair") return mode === s ? { ox: 0, oy: 0, k: 1 } : null;
+    if (!views) return null;
+    const sp = staggerSpots(views.front.spec.size, garment.views.front.garment);
+    return s === lead ? sp.lead : sp.rear;
+  };
+  const editable = cur && spotOf(side) ? cur : null;        // the panel's art, when its shirt is showing
+  const updateSide = (s: MockupSide, fn: (l: ArtLayer) => Partial<ArtLayer>) =>
+    setArt(a => { const p = a[s]; return p ? { ...a, [s]: { ...p, layer: { ...p.layer, ...fn(p.layer) } } } : a; });
+  const update = (fn: (l: ArtLayer) => Partial<ArtLayer>) => updateSide(side, fn);
+  const sized = (w: number) => (l: ArtLayer) => { const top = l.cy - artHeight(l) / 2; const nw = Math.max(30, Math.min(1600, w)); return { w: nw, cy: top + artHeight({ src: l.src, w: nw }) / 2 }; };
+  const resize = (w: number) => update(sized(w));
   const setKnockOut = (on: boolean) => setArt(a => {
     const p = a[side]; if (!p) return a;
     const { canvas } = prepareArt(p.img, on);
@@ -228,30 +238,41 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
     if (o.width !== S) { o.width = S; o.height = S; }
     const ctx = o.getContext("2d")!;
     ctx.clearRect(0, 0, S, S);
-    if (!editable) return;
+    const at = spotOf(side);
+    if (!editable || !at) return;
     const b = artBox(editable.layer);
     ctx.setLineDash([16, 12]); ctx.lineWidth = 4;
     ctx.strokeStyle = hot || drag.current ? "rgba(244,178,43,.95)" : "rgba(244,178,43,.5)";
-    ctx.strokeRect(b.x, b.y, b.w, b.h);
+    ctx.strokeRect(at.ox + b.x * at.k, at.oy + b.y * at.k, b.w * at.k, b.h * at.k);
   }
 
   // drag to move, wheel to size (desktop); on a phone, drag + the size slider
-  const drag = useRef<{ dx: number; dy: number } | null>(null);
-  const toTpl = (e: { clientX: number; clientY: number }) => {
+  // grabbing the other shirt's art (front + back) switches the panel to it
+  const drag = useRef<{ s: MockupSide; dx: number; dy: number } | null>(null);
+  const toPic = (e: { clientX: number; clientY: number }) => {
     const o = overlayRef.current!, r = o.getBoundingClientRect();
     return { x: (e.clientX - r.left) * (o.width / r.width), y: (e.clientY - r.top) * (o.height / r.height) };
   };
-  const hit = (p: { x: number; y: number }) => {
-    if (!editable) return false;
-    const b = artBox(editable.layer);
-    return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+  const toTpl = (s: MockupSide, p: { x: number; y: number }) => { const at = spotOf(s); return at ? { x: (p.x - at.ox) / at.k, y: (p.y - at.oy) / at.k } : null; };
+  // which art is under the pointer: the lead shirt's first (it's drawn on top)
+  const hitAt = (p: { x: number; y: number }): { s: MockupSide; t: { x: number; y: number } } | null => {
+    const order: MockupSide[] = mode === "pair" ? [lead, lead === "front" ? "back" : "front"] : [mode as MockupSide];
+    for (const s of order) {
+      const a = art[s], t = toTpl(s, p);
+      if (!a || !t) continue;
+      const b = artBox(a.layer);
+      if (t.x >= b.x && t.x <= b.x + b.w && t.y >= b.y && t.y <= b.y + b.h) return { s, t };
+    }
+    return null;
   };
   useEffect(() => {
     const o = overlayRef.current; if (!o) return;
     const wheel = (e: WheelEvent) => {
-      if (!editable || !hit(toTpl(e))) return;
+      const h = hitAt(toPic(e)); if (!h) return;
       e.preventDefault();
-      resize(editable.layer.w * (e.deltaY < 0 ? 1.03 : 0.97));
+      if (h.s !== side) setSide(h.s);
+      const l = art[h.s]!.layer;
+      updateSide(h.s, sized(l.w * (e.deltaY < 0 ? 1.03 : 0.97)));
     };
     o.addEventListener("wheel", wheel, { passive: false });
     return () => o.removeEventListener("wheel", wheel);
@@ -349,7 +370,7 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
               <span style={{ fontSize: 12, color: C.faint, width: 30 }}>Size</span>
               <input type="range" min={60} max={1500} value={Math.round(cur.layer.w)} onChange={e => resize(+e.target.value)} style={{ flex: 1, accentColor: C.amber }} aria-label="Art size" />
             </div>
-            {mode !== side && <div style={{ fontSize: 11.5, color: C.faint, marginTop: 6 }}>Switch to the {side} view to drag it.</div>}
+            {!spotOf(side) && <div style={{ fontSize: 11.5, color: C.faint, marginTop: 6 }}>Switch to the {side} view to drag it.</div>}
           </>
         )}
       </div>
@@ -410,9 +431,9 @@ export function MockupStudio({ designName, clientName, sources, onClose, onSave 
           <div style={{ position: "relative", width: isMobile ? "100%" : "min(100%, calc(100vh - 150px))", aspectRatio: "1", borderRadius: 12, overflow: "hidden", background: "#fff" }}>
             <canvas ref={canvasRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
             <canvas ref={overlayRef}
-              style={{ position: "absolute", inset: 0, width: "100%", height: "100%", touchAction: editable ? "none" : "auto", cursor: editable ? "grab" : "default" }}
-              onPointerDown={e => { if (!editable) return; const p = toTpl(e); if (!hit(p)) return; drag.current = { dx: editable.layer.cx - p.x, dy: editable.layer.cy - p.y }; e.currentTarget.setPointerCapture(e.pointerId); }}
-              onPointerMove={e => { const p = toTpl(e); if (drag.current) { const d = drag.current; update(() => ({ cx: p.x + d.dx, cy: p.y + d.dy })); } else drawFrame(hit(p)); }}
+              style={{ position: "absolute", inset: 0, width: "100%", height: "100%", touchAction: art.front || art.back ? "none" : "auto", cursor: art.front || art.back ? "grab" : "default" }}
+              onPointerDown={e => { const h = hitAt(toPic(e)); if (!h) return; if (h.s !== side) setSide(h.s); const l = art[h.s]!.layer; drag.current = { s: h.s, dx: l.cx - h.t.x, dy: l.cy - h.t.y }; e.currentTarget.setPointerCapture(e.pointerId); }}
+              onPointerMove={e => { const p = toPic(e); const d = drag.current; if (d) { const t = toTpl(d.s, p); if (t) updateSide(d.s, () => ({ cx: t.x + d.dx, cy: t.y + d.dy })); } else drawFrame(hitAt(p)?.s === side); }}
               onPointerUp={() => { drag.current = null; drawFrame(true); }}
               onPointerCancel={() => { drag.current = null; }} />
             {loading && <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#555", fontSize: 13, fontWeight: 700 }}>{loading}</div>}

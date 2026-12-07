@@ -227,19 +227,27 @@ export function composeSingle(garment: HTMLCanvasElement, bg: string | null) {
 }
 
 // The merch-store pair: `lead` lower-left in front, `rear` upper-right behind.
+// Where the two shirts sit in the front + back picture, as template → picture:
+// picture = o + template * k. The screen uses it to drag art on either shirt.
+export function staggerSpots(size: number, garment: Box, scale = 0.7) {
+  const w = garment.w * scale, h = garment.h * scale, p = size * 0.045;
+  const at = (x: number, y: number) => ({ x, y, ox: x - garment.x * scale, oy: y - garment.y * scale, k: scale });
+  return { w, h, lead: at(p, size - p - h), rear: at(size - p - w, p) };
+}
+
 export function composeStagger(lead: HTMLCanvasElement, rear: HTMLCanvasElement, garment: Box, bg: string | null, scale = 0.7) {
   const size = lead.width;
   const c = makeCanvas(size, size);
   const ctx = c.getContext("2d")!;
   fill(ctx, size, bg);
-  const w = garment.w * scale, h = garment.h * scale, p = size * 0.045;
+  const spots = staggerSpots(size, garment, scale), { w, h } = spots;
   const draw = (img: HTMLCanvasElement, x: number, y: number) => ctx.drawImage(img, garment.x, garment.y, garment.w, garment.h, x, y, w, h);
-  draw(rear, size - p - w, p);
+  draw(rear, spots.rear.x, spots.rear.y);
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,0.18)";
   ctx.shadowBlur = size * 0.015;
   ctx.shadowOffsetY = size * 0.004;
-  draw(lead, p, size - p - h);
+  draw(lead, spots.lead.x, spots.lead.y);
   ctx.restore();
   return c;
 }
