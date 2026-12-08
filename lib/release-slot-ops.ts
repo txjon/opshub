@@ -351,6 +351,11 @@ export async function settleOptionsAtFinal(db: Db, releaseId: string, list?: { s
   const todo = list || await unansweredOptions(db, releaseId);
   for (const o of todo) {
     await db.from("release_slots").delete().eq("id", o.slotId).eq("release_id", releaseId);
+    // still in another release being planned (he added it there too): it just
+    // leaves this one. A Pass would contradict the other release.
+    const { count } = await db.from("release_slots").select("id, releases!inner(status)", { count: "exact", head: true })
+      .eq("line_sheet_item_id", o.cardId).in("releases.status", PLANNING);
+    if (count) continue;
     await db.from("line_sheet_items").update(verdictPatch("pass", "hpd", o.version) as never).eq("id", o.cardId);
   }
   return todo.length;
