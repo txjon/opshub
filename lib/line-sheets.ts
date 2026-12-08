@@ -201,7 +201,9 @@ export type BoardRelease = {
 export type ReleaseChange = { id: string; name: string | null; what: string; actor: "client" | "hpd"; at: string };
 // one place on a release's lineup, as the board shows it: a card, or an open
 // spot. slotId + sizes: the line itself (the sizes it comes in, mig 229).
-export type BoardLine = { cardId: string; slotId: string; sizes: string[] | null } | { open: { id: string; format: string; note: string | null } }
+// design = the card's folder (art_briefs): two or more cards of one design in a
+// release are its blank options (Dec 7 2026), shown together
+export type BoardLine = { cardId: string; slotId: string; sizes: string[] | null; design: string | null } | { open: { id: string; format: string; note: string | null } }
   | { line: ReleaseLine };
 // any other line on the release (Dec 2026): a catalog re-run, a
 // piece already in production, a Studio idea. Shown on the board, managed on
@@ -236,9 +238,15 @@ export async function boardReleases(db: Db, clientId: string): Promise<BoardRele
       for (const f of (files || []) as any[]) if ((rank[f.stage] || 0) > (best[f.item_id] || 0)) { best[f.item_id] = rank[f.stage]; face[f.item_id] = f.drive_file_id; }
       for (const it of (named || []) as any[]) srcName[it.id] = it.name;
     }
+    const cardIds = Array.from(new Set(all.map(x => x.line_sheet_item_id).filter(Boolean))) as string[];
+    const designOf: Record<string, string | null> = {};
+    for (let i = 0; i < cardIds.length; i += 500) {
+      const { data: cs } = await db.from("line_sheet_items").select("id, brief_id").in("id", cardIds.slice(i, i + 500));
+      for (const c of (cs || []) as any[]) designOf[c.id] = c.brief_id || null;
+    }
     for (const x of all) {
       const l = String(x.line_id || "");
-      if (x.line_sheet_item_id) { (onIt[x.release_id] ||= []).push(x.line_sheet_item_id); (lineup[x.release_id] ||= []).push({ cardId: x.line_sheet_item_id, slotId: x.id, sizes: x.sizes || null }); continue; }
+      if (x.line_sheet_item_id) { (onIt[x.release_id] ||= []).push(x.line_sheet_item_id); (lineup[x.release_id] ||= []).push({ cardId: x.line_sheet_item_id, slotId: x.id, sizes: x.sizes || null, design: designOf[x.line_sheet_item_id] || null }); continue; }
       if (l.startsWith("open:")) { (lineup[x.release_id] ||= []).push({ open: { id: x.id, format: x.format || "Open", note: x.line_notes || null } }); continue; }
       const kind: ReleaseLine["kind"] = l.startsWith("rerun:") ? "rerun" : x.item_id ? "made" : "idea";
       const src = srcOf(x);

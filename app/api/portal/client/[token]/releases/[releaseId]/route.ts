@@ -4,6 +4,7 @@ import { isCardSlot, isOpenSlot, briefApproved } from "@/lib/release-lanes";
 import { hubClientLookup } from "@/lib/hub-client";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { logPlannerEvent } from "@/lib/planner-events";
+import { unansweredOptions, settleOptionsAtFinal } from "@/lib/release-slot-ops";
 import { plannerLink, releaseMailLines, mailDay } from "@/lib/release-mail";
 
 export const runtime = "nodejs";
@@ -49,6 +50,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
     }
     if (["preorder", "stock"].includes(body.model)) updates.model = body.model;
 
+    let settle: Awaited<ReturnType<typeof unansweredOptions>> = [];
     if (body.submit === true) {
       if ((release as any).status !== "building") return NextResponse.json({ error: "Already submitted" }, { status: 409 });
       const { data: slots } = await db.from("release_slots")
@@ -56,7 +58,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
       if (!(slots || []).length) return NextResponse.json({ error: "Add at least one item first" }, { status: 400 });
       // a board card (mig 217) is ready when it's As is; a Change is still art in progress
       // an open spot is never ready: it has nothing in it yet
-      const unready = (slots || []).filter((s: any) => !s.item_id && (isOpenSlot(s) ? true : isCardSlot(s) ? s.line_sheet_items?.client_verdict !== "asis" || !!s.line_sheet_items?.dropped : !briefApproved(s.art_briefs?.state))).length;
+      // a design's options he never answered don't hold it back: going Final
+      // passes them (lib/release-slot-ops unansweredOptions)
+      settle = await unansweredOptions(db, (release as any).id);
+      const settling = new Set(settle.map(o => o.slotId));
+      const unready = (slots || []).filter((s: any) => !s.item_id && !settling.has(s.id) && (isOpenSlot(s) ? true : isCardSlot(s) ? s.line_sheet_items?.client_verdict !== "asis" || !!s.line_sheet_items?.dropped : !briefApproved(s.art_briefs?.state))).length;
       if (unready > 0) return NextResponse.json({ error: `${unready} line${unready === 1 ? "" : "s"} still need${unready === 1 ? "s" : ""} an approved design first` }, { status: 400 });
       updates.status = "ready";
       updates.status_timestamps = { ...((release as any).status_timestamps || {}), ready: new Date().toISOString() };
@@ -66,6 +72,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { token: str
     updates.updated_at = new Date().toISOString();
     const { error } = await db.from("releases").update(updates).eq("id", (release as any).id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (updates.status === "ready" && settle.length) await settleOptionsAtFinal(db, (release as any).id, settle);
 
     // already Final: a new name or date is a change the store has to follow
     if ((release as any).status === "ready") {

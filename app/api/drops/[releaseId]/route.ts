@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
+import { settleOptionsAtFinal } from "@/lib/release-slot-ops";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,6 +67,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { releaseId:
     if (Object.keys(updates).length === 1) return NextResponse.json({ error: "Nothing to do" }, { status: 400 });
     const { error } = await db.from("releases").update(updates).eq("id", params.releaseId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    // going Final: a design's unanswered blank options land in Passed
+    if (updates.status === "ready") await settleOptionsAtFinal(db, params.releaseId);
     return NextResponse.json({ success: true });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Failed" }, { status: 500 });

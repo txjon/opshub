@@ -59,7 +59,8 @@ const GROUPS: { id: Group; name: string; hint?: string }[] = [
 export type OpenSpot = { id: string; format: string; note: string | null };
 export type ViewRelease = {
   id: string; title: string; status: string; target_live_date: string | null; window_close_date?: string | null; cardIds: string[];
-  lineup?: ({ cardId: string; slotId?: string; sizes?: string[] | null } | { open: OpenSpot } | { line: ReleaseLineView })[];
+  // design = the card's folder: 2+ cards of one design are its blank options
+  lineup?: ({ cardId: string; slotId?: string; sizes?: string[] | null; design?: string | null } | { open: OpenSpot } | { line: ReleaseLineView })[];
   changes?: { id: string; name: string | null; what: string; actor: "client" | "hpd"; at: string }[];   // HPD only: since Final, not yet in the store
 };
 // any other line on a release: a catalog re-run, a piece in production, a Studio idea
@@ -173,6 +174,9 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   // never jumps out from under a finger
   const [hold, setHold] = useState<{ id: string; group: Group } | null>(null);
   const [zoom, setZoom] = useState<ViewItem | null>(null);
+  // the viewer opened on a design's blank options: their card ids, in order
+  // (a snapshot, so an answer that regroups the release never pulls one away)
+  const [optsOf, setOptsOf] = useState<string[] | null>(null);
   const [err, setErr] = useState("");
   // The layout, both seats (Jon, Nov 27): "list" = full cards, "grid" =
   // small tiles (3 across on a phone) to look over; a tile shows its answer,
@@ -196,7 +200,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   const tiles = layout === "grid";
   // the viewer shows the card as it is now (answers update it live)
   const zoomed = zoom ? items.find(x => x.id === zoom.id) || null : null;
-  const closeZoom = () => { flushNote(); setZoom(null); };
+  const closeZoom = () => { flushNote(); setZoom(null); setOptsOf(null); };
   // notes stay folded behind a comment icon (Jon, Nov 26); tap it to read
   const [shownNotes, setShownNotes] = useState<string[]>([]);
   // On a phone the note box's blur can land just BEFORE the tap that caused
@@ -304,9 +308,10 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
 
   // Opening a piece full screen = the client looked: its NEW / UPDATED badge
   // retires (mig 214). HPD taps a picture to select it instead.
-  function openZoom(it: ViewItem) {
+  function openZoom(it: ViewItem, options: string[] | null = null) {
     flushNote();
     setZoom(it);
+    setOptsOf(options);
     if (staff || !it.badge || it.badge === "draft") return;
     patchLocal(it.id, { badge: null });
     void save({ itemId: it.id, seen: true }).catch(() => {});
@@ -474,13 +479,34 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   // board and its open spots, in lineup order. HPD sees every open release
   // (to add spots); the client, those with something on them or that he can
   // still add to (an empty dated target).
+  type CardEntry = { it: ViewItem; slotId?: string; sizes?: string[] | null; design?: string | null };
+  type OptsEntry = { opts: CardEntry[]; all: ViewItem[]; design: string; picked: number };
+  type Entry = { open: OpenSpot } | { line: ReleaseLineView } | CardEntry | OptsEntry;
+  const wanted = (it: ViewItem) => it.verdict === "asis" || it.verdict === "change";
   const relChips = releases.map(r => {
     const lineup: NonNullable<ViewRelease["lineup"]> = r.lineup || r.cardIds.map(cardId => ({ cardId }));
-    const entries = lineup.map(l => "open" in l ? { open: l.open } : "line" in l ? { line: l.line } : { it: items.find(i => i.id === l.cardId), slotId: l.slotId, sizes: l.sizes })
-      .filter(e => !("it" in e) || e.it) as ({ open: OpenSpot } | { line: ReleaseLineView } | { it: ViewItem; slotId?: string; sizes?: string[] | null })[];
-    const list = entries.flatMap(e => "it" in e ? [e.it] : []);
+    const raw = lineup.map(l => "open" in l ? { open: l.open } : "line" in l ? { line: l.line } : { it: items.find(i => i.id === l.cardId), slotId: l.slotId, sizes: l.sizes, design: l.design || null })
+      .filter(e => !("it" in e) || e.it) as (Exclude<Entry, OptsEntry>)[];
+    // BLANK OPTIONS (Dec 7 2026, Jon): a design's cards in one release are its
+    // options. Each one he picks (As is, or a Change in the works) is its own
+    // piece, with its sizes; the ones still unanswered stay together on one
+    // tile, a single spot until the first pick ("pick all 3: it adds a spot").
+    const byDesign: Record<string, CardEntry[]> = {};
+    for (const e of raw) if ("it" in e && e.design) (byDesign[e.design] ||= []).push(e);
+    const entries: Entry[] = [], placed = new Set<string>();
+    for (const e of raw) {
+      const all = "it" in e && e.design ? byDesign[e.design] : null;
+      if (!all || all.length < 2 || !("it" in e)) { entries.push(e); continue; }
+      if (placed.has(e.design!)) continue;
+      placed.add(e.design!);
+      const picked = all.filter(m => wanted(m.it)), rest = all.filter(m => !wanted(m.it));
+      entries.push(...picked);
+      if (rest.length) entries.push({ opts: rest, all: all.map(m => m.it), design: e.design!, picked: picked.length });
+    }
     const spots = entries.filter(e => "open" in e).length;
-    return { id: `rel:${r.id}`, name: relLabel(r, releases), r, entries, list, spots };
+    // what's on it: the options still open count once, and only before a pick
+    const pieces = entries.filter(e => !("open" in e) && !("opts" in e && e.picked > 0)).length;
+    return { id: `rel:${r.id}`, name: relLabel(r, releases), r, entries, spots, pieces };
   }).filter(x => x.entries.length || staff?.spots || (addLines && addToRelease?.addable.includes(x.r.id)));
   const active = filter && (groups.some(g => g.id === filter) || relChips.some(x => x.id === filter)) ? filter : null;
   const activeRel = relChips.find(x => x.id === active) || null;
@@ -521,6 +547,44 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         style={{ position: "absolute", top: 6, right: 6, width: 22, height: 22, borderRadius: 999, border: "none", background: "rgba(10,10,10,.75)", color: "#fff", fontSize: 13, cursor: "pointer", lineHeight: 1 }}>×</button>}
     </div>
   );
+  // the name the options share ("Fear the Darkness LA Cocoa" + "... Carbon
+  // Black" → "Fear the Darkness"), else the first one's
+  const designName = (list: ViewItem[]) => {
+    const words = list.map(it => (it.name || "").split(/\s+/).filter(Boolean));
+    const common: string[] = [];
+    for (let k = 0; words.length && k < words[0].length; k++) {
+      if (words.every(w => (w[k] || "").toLowerCase() === words[0][k].toLowerCase())) common.push(words[0][k]); else break;
+    }
+    const name = common.join(" ").replace(/[\s\-–·:,]+$/, "");
+    return name || list[0]?.name || "Options";
+  };
+  // the options still to answer, one tile: tap it to go through them
+  const optsTile = (g: OptsEntry) => {
+    const opts = g.opts.map(m => m.it);
+    const ids = g.all.map(it => it.id);
+    const face = opts[0].images?.[0]?.driveId;
+    const fresh = opts.some(it => it.badge === "new" || it.badge === "updated");
+    const count = g.picked ? `${opts.length} more option${opts.length === 1 ? "" : "s"}` : `${opts.length} options`;
+    return (
+      <button key={`opts:${g.design}`} className="lsx-card" onClick={() => { touch(opts[0]); openZoom(opts[0], ids); }} aria-label={`${designName(g.all)}: ${count}`}
+        style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", boxSizing: "border-box", padding: 0, textAlign: "left", background: C.panel, border: `1px solid ${C.line}`, borderRadius: tiles ? 10 : 14, overflow: "hidden", cursor: "pointer", fontFamily: C.font, color: C.text }}>
+        <span style={{ position: "relative", display: "block", width: "100%", aspectRatio: "1", background: "#fff", overflow: "hidden" }}>
+          {face && <img src={thumbUrl(face, 800)} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" }} />}
+          {fresh && <span style={{ position: "absolute", top: tiles ? 5 : 8, left: tiles ? 5 : 8, fontSize: tiles ? 7.5 : 8.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: C.green, background: "rgba(10,10,10,.85)", borderRadius: 6, padding: "3px 8px" }}>new</span>}
+          {/* the others, small: there's more than one to look at */}
+          <span style={{ position: "absolute", right: tiles ? 4 : 8, bottom: tiles ? 4 : 8, display: "flex", gap: 3 }}>
+            {opts.slice(1, 4).map(it => it.images?.[0] && <img key={it.id} src={thumbUrl(it.images[0].driveId, 200)} alt="" loading="lazy" referrerPolicy="no-referrer" draggable={false}
+              style={{ width: tiles ? 20 : 34, height: tiles ? 20 : 34, objectFit: "contain", background: "#fff", border: "1px solid rgba(0,0,0,.18)", borderRadius: 5 }} />)}
+          </span>
+        </span>
+        <span style={{ display: "flex", flexDirection: "column", gap: 3, padding: tiles ? "6px 7px 7px" : "10px 12px 12px", flex: 1 }}>
+          <span style={{ fontSize: tiles ? 10 : 12.5, fontWeight: 800, textTransform: "uppercase", lineHeight: 1.2, overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflowWrap: "anywhere" }}>{designName(g.all)}</span>
+          <span style={{ marginTop: "auto", fontSize: tiles ? 8.5 : 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: C.amber }}>{count}</span>
+          {!tiles && <span style={{ fontSize: 11.5, color: C.faint }}>{g.picked ? "Want another? Pick it too." : "Pick one, or more than one."}</span>}
+        </span>
+      </button>
+    );
+  };
   // sizes: both seats until it's live, HPD until production
   const sizesEditable = (r: ViewRelease) => !readOnly && !!lineSizes && (staff ? r.status !== "cut" && r.status !== "done" : r.status === "building" || r.status === "ready");
   const sizeStrip = (r: ViewRelease, slotId: string | undefined, sizes: string[] | null | undefined) =>
@@ -531,15 +595,15 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   const relSection = (x: typeof relChips[number]) => {
     const st = STAGE[x.r.status];
     const ch = staff ? x.r.changes || [] : [];
-    const noSizes = x.entries.filter(e => !("open" in e) && !(("line" in e ? e.line.sizes : e.sizes) || []).length).length;
+    const noSizes = x.entries.filter(e => !("open" in e) && !("opts" in e) && !(("line" in e ? e.line.sizes : e.sizes) || []).length).length;
     return (
     <section key={x.id} className="lsx-sec">
       {st && <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: st[1], marginBottom: 4 }}>{st[0]}</div>}
       <h2 style={{ fontSize: 16, fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.02em", margin: 0, color: C.text }}>{x.name}</h2>
       <div style={{ fontSize: 11.5, color: C.faint, marginTop: 4 }}>
-        {[x.r.target_live_date ? `opens ${day(x.r.target_live_date)}` : "", x.r.window_close_date ? `closes ${day(x.r.window_close_date)}` : "", x.spots ? `${x.entries.length - x.spots} of ${x.entries.length} filled` : `${x.entries.length} piece${x.entries.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
+        {[x.r.target_live_date ? `opens ${day(x.r.target_live_date)}` : "", x.r.window_close_date ? `closes ${day(x.r.window_close_date)}` : "", x.spots ? `${x.pieces} of ${x.pieces + x.spots} filled` : `${x.pieces} piece${x.pieces === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
         {x.spots > 0 && <span style={{ color: C.amber }}> · {x.spots} open</span>}
-        {noSizes > 0 && x.entries.length > x.spots && <span style={{ color: C.amber }}> · {noSizes} without sizes</span>}
+        {noSizes > 0 && x.pieces > 0 && <span style={{ color: C.amber }}> · {noSizes} without sizes</span>}
       </div>
       {ch.length > 0 && (
         <div style={{ marginTop: 12, borderLeft: `3px solid ${C.amber}`, padding: "8px 12px", background: C.panel, borderRadius: 8, maxWidth: 640 }}>
@@ -550,7 +614,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         </div>
       )}
       <div style={grid}>
-        {x.entries.map(e => "open" in e ? spotTile(x, e.open) : "line" in e ? lineTile(x, e.line)
+        {x.entries.map(e => "open" in e ? spotTile(x, e.open) : "line" in e ? lineTile(x, e.line) : "opts" in e ? optsTile(e)
           : <div key={e.it.id} style={{ minWidth: 0, display: "grid", gridTemplateRows: "1fr auto" }}>{card(e.it)}{sizeStrip(x.r, e.slotId, e.sizes)}</div>)}
         {!readOnly && (staff?.spots || (addLines && addToRelease?.addable.includes(x.r.id))) && (
           <button onClick={() => staff?.spots ? staff.spots.onAdd(x.r) : addLines!(x.r)} style={{ aspectRatio: "1", width: "100%", border: `2px dashed ${C.line2}`, borderRadius: tiles ? 10 : 14, background: "transparent", color: C.faint, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", cursor: "pointer" }}>+ Add</button>
@@ -587,6 +651,38 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     </span>
   );
 
+  // going through a design's blank options in the viewer: each answered on its own
+  const optsNav = (cur: ViewItem) => {
+    const list = (optsOf || []).map(id => items.find(i => i.id === id)).filter(Boolean) as ViewItem[];
+    const k = list.findIndex(it => it.id === cur.id);
+    if (list.length < 2 || k < 0) return null;
+    const go = (it: ViewItem) => { if (it.id !== cur.id) openZoom(it, optsOf); };
+    const arrow: React.CSSProperties = { flex: "none", width: 36, height: 36, borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontSize: 18, cursor: "pointer", lineHeight: 1 };
+    const mark = (it: ViewItem) => it.verdict === "asis" ? ["✓", C.green] : it.verdict === "change" ? ["✎", C.amber] : it.verdict === "pass" ? ["✕", C.faint] : null;
+    return (
+      <div style={{ marginBottom: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button onClick={() => go(list[(k - 1 + list.length) % list.length])} aria-label="Previous option" style={arrow}>‹</button>
+          <div style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+            <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: C.amber }}>Option {k + 1} of {list.length}</div>
+            <div style={{ fontSize: 12.5, fontWeight: 800, textTransform: "uppercase", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{cur.name || "Untitled"}</div>
+          </div>
+          <button onClick={() => go(list[(k + 1) % list.length])} aria-label="Next option" style={arrow}>›</button>
+        </div>
+        <div style={{ display: "flex", gap: 6, justifyContent: "center", marginTop: 8, flexWrap: "wrap" }}>
+          {list.map((it, j) => { const m = mark(it); return (
+            <button key={it.id} onClick={() => go(it)} aria-label={`Option ${j + 1}: ${it.name || "Untitled"}`} aria-current={j === k}
+              style={{ position: "relative", width: 44, height: 44, padding: 0, borderRadius: 8, overflow: "hidden", background: "#fff", border: `2px solid ${j === k ? C.text : "transparent"}`, cursor: "pointer" }}>
+              {it.images?.[0] && <img src={thumbUrl(it.images[0].driveId, 200)} alt="" referrerPolicy="no-referrer" draggable={false} style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />}
+              {m && <span style={{ position: "absolute", right: 2, top: 2, width: 15, height: 15, borderRadius: 999, background: "rgba(10,10,10,.85)", color: m[1], fontSize: 9, fontWeight: 900, display: "grid", placeItems: "center" }}>{m[0]}</span>}
+            </button>
+          ); })}
+        </div>
+        <div style={{ fontSize: 11, color: C.faint, textAlign: "center", marginTop: 6 }}>Each one you keep goes in as its own piece.</div>
+      </div>
+    );
+  };
+
   return (
     <div style={{ fontFamily: C.font, color: C.text }}>
       <style dangerouslySetInnerHTML={{ __html: `
@@ -604,7 +700,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       <div className="lsx-anchor" />
       {(groups.length > 1 || relChips.length > 0) && (
         <nav className="lsx-filters" aria-label="Groups">
-          <div className="lsx-chips">{[{ id: null as string | null, name: "All", n: items.length }, ...relChips.map(x => ({ id: x.id, name: x.name, n: x.entries.length - x.spots })), ...groups].map(g => (
+          <div className="lsx-chips">{[{ id: null as string | null, name: "All", n: items.length }, ...relChips.map(x => ({ id: x.id, name: x.name, n: x.pieces })), ...groups].map(g => (
             <button key={g.id ?? "all"} onClick={() => choose(g.id)} aria-pressed={active === g.id}
               style={{ flex: "none", background: "none", border: "none", borderBottom: `2px solid ${active === g.id ? C.text : "transparent"}`, padding: "10px 0 8px", cursor: "pointer", fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: active === g.id ? C.text : C.faint, whiteSpace: "nowrap" }}>
               {g.name}<span style={{ fontFamily: C.mono, fontWeight: 600, letterSpacing: 0, marginLeft: 5, color: C.faint }}>{g.n}</span>
@@ -625,13 +721,14 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         </section>
       ))}
       {zoomed && (
-        <ImageLightbox preview driveFileId={zoomed.images[0].driveId} more={zoomed.images.slice(1).map(m => m.driveId)}
+        <ImageLightbox key={zoomed.id} preview driveFileId={zoomed.images[0].driveId} more={zoomed.images.slice(1).map(m => m.driveId)}
           title={zoomed.name || undefined} onClose={closeZoom}
           footer={
             // the card's answer, right under the picture (Jon, Nov 28)
             <div style={{ fontFamily: C.font, color: C.text, background: "rgba(19,19,19,.92)", border: `1px solid ${C.line}`, borderRadius: 12, padding: "10px 12px 12px" }}>
               {/* the page's toast sits under the viewer: a failed save shows here */}
               {err && <div role="alert" onClick={() => setErr("")} style={{ marginBottom: 8, border: `1px solid ${C.red}`, borderRadius: 8, padding: "8px 10px", fontSize: 12.5, color: C.text, background: C.surface }}>{err}</div>}
+              {optsNav(zoomed)}
               {noteFor?.id === zoomed.id ? noteBox(zoomed, noteFor) : noteText(zoomed)}
               <div style={{ marginTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>{verdicts(zoomed)}{relPicker(zoomed)}</div>
               <div className="lsx-hold" style={{ marginTop: 8, fontSize: 10.5, color: C.faint, textAlign: "center" }}>Hold the picture to save it to your phone</div>

@@ -9,7 +9,7 @@
 //   ops    — everything, any time PRE-CUT ("we need to be able to do
 //            everything our client can do")
 import { hasRun } from "@/lib/run-gate";
-import { publishedImageIds, publishedFace } from "@/lib/line-sheets";
+import { publishedImageIds, publishedFace, verdictPatch } from "@/lib/line-sheets";
 import { isOpenLineId } from "@/lib/release-lanes";
 import { canonicalSize, sortSizes } from "@/lib/theme";
 
@@ -320,6 +320,40 @@ export async function passOutOfReleases(db: Db, cardId: string, actor: SlotActor
     if (!isSlotOpFail(out)) left.push(s.releases.title);
   }
   return left;
+}
+
+// ── OPTIONS AT FINAL (Dec 7 2026, Jon): a design's blank options are the
+//    cards of ONE folder (brief) in one release. The client picks any number
+//    (each pick is a spot). When the release goes Final, the options he never
+//    answered leave it and land in Passed, marked by HPD (so "never answered"
+//    reads apart from "he said no"); card and folder stay, for a later release.
+//    Only a design with at least one pick: a design with none is still undecided.
+const WANTED = ["asis", "change"];
+export async function unansweredOptions(db: Db, releaseId: string): Promise<{ slotId: string; cardId: string; version: number }[]> {
+  const { data } = await db.from("release_slots").select("id, line_sheet_item_id, line_sheet_items(id, brief_id, client_verdict, dropped, line_sheets(current_version))")
+    .eq("release_id", releaseId).not("line_sheet_item_id", "is", null).range(0, 999);
+  const byDesign: Record<string, any[]> = {};
+  for (const s of (data || []) as any[]) {
+    const c = s.line_sheet_items;
+    if (c?.brief_id && !c.dropped) (byDesign[c.brief_id] ||= []).push(s);
+  }
+  const out: { slotId: string; cardId: string; version: number }[] = [];
+  for (const group of Object.values(byDesign)) {
+    if (group.length < 2 || !group.some(s => WANTED.includes(s.line_sheet_items.client_verdict))) continue;
+    for (const s of group) if (!WANTED.includes(s.line_sheet_items.client_verdict))
+      out.push({ slotId: s.id, cardId: s.line_sheet_item_id, version: Number(s.line_sheet_items.line_sheets?.current_version) || 1 });
+  }
+  return out;
+}
+// run AFTER the release is Final: the slots go quietly (part of going Final,
+// not a change after it), the cards are Passed by HPD
+export async function settleOptionsAtFinal(db: Db, releaseId: string, list?: { slotId: string; cardId: string; version: number }[]): Promise<number> {
+  const todo = list || await unansweredOptions(db, releaseId);
+  for (const o of todo) {
+    await db.from("release_slots").delete().eq("id", o.slotId).eq("release_id", releaseId);
+    await db.from("line_sheet_items").update(verdictPatch("pass", "hpd", o.version) as never).eq("id", o.cardId);
+  }
+  return todo.length;
 }
 
 // ── PATCH: spec (format/retail) or per-size qtys ───────────────────────
