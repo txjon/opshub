@@ -551,7 +551,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       )}
       <div style={grid}>
         {x.entries.map(e => "open" in e ? spotTile(x, e.open) : "line" in e ? lineTile(x, e.line)
-          : <div key={e.it.id} style={{ minWidth: 0 }}>{card(e.it)}{sizeStrip(x.r, e.slotId, e.sizes)}</div>)}
+          : <div key={e.it.id} style={{ minWidth: 0, display: "grid", gridTemplateRows: "1fr auto" }}>{card(e.it)}{sizeStrip(x.r, e.slotId, e.sizes)}</div>)}
         {!readOnly && (staff?.spots || (addLines && addToRelease?.addable.includes(x.r.id))) && (
           <button onClick={() => staff?.spots ? staff.spots.onAdd(x.r) : addLines!(x.r)} style={{ aspectRatio: "1", width: "100%", border: `2px dashed ${C.line2}`, borderRadius: tiles ? 10 : 14, background: "transparent", color: C.faint, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", cursor: "pointer" }}>+ Add</button>
         )}
