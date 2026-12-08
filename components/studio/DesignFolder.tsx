@@ -445,6 +445,10 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
                     {on && <span style={{ position: "absolute", top: 6, left: 6, width: 22, height: 22, borderRadius: 999, background: C.amber, color: C.bg, fontSize: 13, fontWeight: 900, display: "grid", placeItems: "center" }}>✓</span>}
                     <span style={{ position: "absolute", left: 0, right: 0, bottom: 0, background: "rgba(10,10,10,.82)", color: "#fff", fontSize: 9.5, fontWeight: 700, padding: "3px 6px", textAlign: "left", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{WHO[f.who]} · {f.name}</span>
                   </button>
+                  {/* same streamed download route WorkOrderPanel uses; works on archived folders too */}
+                  <a href={`/api/files/view/${encodeURIComponent(f.name || "file")}?id=${f.driveId}&download=1`} download={f.name || undefined} draggable={false}
+                    aria-label={`Download ${f.name}`} title="Download"
+                    style={{ position: "absolute", top: 5, right: archived ? 5 : 31, width: 22, height: 22, borderRadius: 999, background: "rgba(10,10,10,.8)", color: "#fff", fontSize: 13, lineHeight: "22px", textAlign: "center", textDecoration: "none", fontWeight: 700 }}>↓</a>
                   {!archived && <button onClick={() => removeFile(f)} aria-label={`Delete ${f.name}`} title="Delete" style={{ position: "absolute", top: 5, right: 5, width: 22, height: 22, borderRadius: 999, border: "none", background: "rgba(10,10,10,.8)", color: "#fff", fontSize: 13, cursor: "pointer", lineHeight: 1 }}>×</button>}
                 </div>
               );
