@@ -192,9 +192,15 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
     if (!showable.length) throw new Error(chosen.length ? "Those files have no picture to show. Drag a PNG or JPG." : "Pick a working file first");
     // the cards belong to this design: a lone card's folder becomes one now
     const design = folder?.design?.id || (await post({ title: name })).design;
-    const r = await fetch(`${api}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ briefId: design, images: showable.map(f => ({ driveId: f.picture, name: f.picture !== f.driveId ? flatName(f.name) : f.name, ...(cardNameFor(f.name, name) ? { cardName: cardNameFor(f.name, name) } : {}) })) }) }).then(x => x.json()).catch(() => ({ error: "Couldn't add to the board" }));
+    // opened from a card: the new cards are its blank options (Jon, Dec 7: more
+    // mockups of a design = blanks for the client to pick), beside it and in
+    // its releases still being planned, live there like the mockup maker's
+    // "New blank option". Opened from no card: plain drafts, shown after publish.
+    const opt = anchor && !anchor.dropped ? anchor : null;
+    const r = await fetch(`${api}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(opt ? { optionOf: opt.id } : { briefId: design }), images: showable.map(f => ({ driveId: f.picture, name: f.picture !== f.driveId ? flatName(f.name) : f.name, ...(cardNameFor(f.name, name) ? { cardName: cardNameFor(f.name, name) } : {}) })) }) }).then(x => x.json()).catch(() => ({ error: "Couldn't add to the board" }));
     if (r.error) throw new Error(r.error);
     setPicked([]);
+    if (opt && (r.releases || []).length) setNotice(`${showable.length === 1 ? "It's a blank option" : `${showable.length} blank options`} beside ${numberOf(opt) ? `#${numberOf(opt)}` : opt.name || "the card"}${r.live ? ", live" : ""} in ${r.releases.join(" and ")}.`);
     if (showable.length < chosen.length) setErr(`${chosen.length - showable.length} had no picture to show and stayed in working files`);
   });
   // a working file → a card's mockup (the client sees it after the publish)

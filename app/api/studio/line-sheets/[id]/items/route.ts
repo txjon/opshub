@@ -130,7 +130,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   }
   // an option joins its card's releases, right after it
   let releases: string[] = [];
-  if (optionOf) for (const it of (data || []) as any[]) releases = await addOptionLines(db, optionOf.id, it.id);
+  // each option lands right after the anchor, so add them last-first to keep their order
+  if (optionOf) for (const it of [...((data || []) as any[])].sort((a, b) => b.sort - a.sort)) releases = await addOptionLines(db, optionOf.id, it.id);
   await db.from("line_sheets").update({ updated_at: new Date().toISOString() } as never).eq("id", params.id);
   return NextResponse.json({ items: data, releases, live: liveOption });
 }
