@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from "react";
 // release for an email blast and an Instagram story). HPD makes it from the
 // planner's release section and sends it on; it never leaves the browser
 // until it's downloaded. Story = 1080×1920; Email = 1200 wide, as tall as the
-// grid. Names on/off, black or white, any piece left out with a tap.
+// grid. Names on/off, black or white, any piece left out with a tap. Names
+// start as the board's and can be retyped here for the image only (Jon: the
+// image shows what's on the board; a blast may want a shorter one).
 // Copy rule: client-facing, so no em-dashes in anything drawn here.
 
 export type ReleaseImagePiece = { id: string; name: string; pictures: string[] };
@@ -13,8 +15,6 @@ type Palette = { bg: string; panel: string; surface: string; line: string; text:
 type Format = "story" | "email";
 
 const src = (id: string) => `/api/files/thumbnail?id=${id}&thumb=1&size=1600`;
-// what a piece sells as: the part before " - " (the blank / version note is ours)
-const sellName = (n: string) => { const k = n.indexOf(" - "); return (k > 0 ? n.slice(0, k) : n).trim(); };
 
 function load(id: string): Promise<HTMLImageElement | null> {
   return new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src(id); });
@@ -116,7 +116,7 @@ async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o:
     if (labelH) {
       const size = Math.max(18, Math.min(story ? 30 : 32, Math.round(cell * 0.075)));
       ctx.font = `800 ${size}px ${o.font}`; ctx.fillStyle = ink; ctx.textAlign = "center"; ctx.textBaseline = "top";
-      wrap(ctx, sellName(pieces[i].name).toUpperCase(), cell, 2).forEach((ln, k) => ctx.fillText(ln, x + cell / 2, y + cell + 14 + k * size * 1.15));
+      wrap(ctx, pieces[i].name.trim().toUpperCase(), cell, 2).forEach((ln, k) => ctx.fillText(ln, x + cell / 2, y + cell + 14 + k * size * 1.15));
     }
   }
 }
@@ -127,10 +127,11 @@ export function ReleaseImage({ title, pieces, palette: C, onClose }: { title: st
   const [dark, setDark] = useState(true);
   const [heading, setHeading] = useState(title);
   const [off, setOff] = useState<string[]>([]);
+  const [renamed, setRenamed] = useState<Record<string, string>>({});   // the image's own names, by piece
   const [busy, setBusy] = useState(true);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const cache = useRef(new Map<string, HTMLImageElement | null>());
-  const shown = pieces.filter(p => !off.includes(p.id) && p.pictures.length);
+  const shown = pieces.filter(p => !off.includes(p.id) && p.pictures.length).map(p => renamed[p.id] !== undefined ? { ...p, name: renamed[p.id] } : p);
   const run = useRef(0);
   useEffect(() => {
     const me = ++run.current;
@@ -144,7 +145,7 @@ export function ReleaseImage({ title, pieces, palette: C, onClose }: { title: st
       canvas.current.getContext("2d")!.drawImage(off, 0, 0);
       setBusy(false);
     });
-  }, [format, names, dark, heading, off.join(","), pieces.length]);
+  }, [format, names, dark, heading, off.join(","), JSON.stringify(renamed), pieces.length]);
 
   const download = () => {
     canvas.current?.toBlob(b => {
@@ -204,15 +205,20 @@ export function ReleaseImage({ title, pieces, palette: C, onClose }: { title: st
             </div>
             <div>
               <div style={label}>Pieces · {shown.length} of {pieces.length}</div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {pieces.map(p => { const on = !off.includes(p.id); return (
-                  <button key={p.id} onClick={() => setOff(o => on ? [...o, p.id] : o.filter(x => x !== p.id))} aria-pressed={on} title={`${on ? "Leave out" : "Put back"} ${p.name}`}
-                    style={{ width: 48, height: 48, padding: 0, borderRadius: 8, overflow: "hidden", background: "#fff", border: `2px solid ${on ? C.text : "transparent"}`, opacity: on ? 1 : 0.35, cursor: "pointer" }}>
-                    {p.pictures[0] && <img src={`/api/files/thumbnail?id=${p.pictures[0]}&thumb=1&size=200`} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />}
-                  </button>
+                  <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <button onClick={() => setOff(o => on ? [...o, p.id] : o.filter(x => x !== p.id))} aria-pressed={on} title={`${on ? "Leave out" : "Put back"} ${p.name}`}
+                      style={{ flex: "none", width: 44, height: 44, padding: 0, borderRadius: 8, overflow: "hidden", background: "#fff", border: `2px solid ${on ? C.text : "transparent"}`, opacity: on ? 1 : 0.35, cursor: "pointer" }}>
+                      {p.pictures[0] && <img src={`/api/files/thumbnail?id=${p.pictures[0]}&thumb=1&size=200`} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />}
+                    </button>
+                    <input value={renamed[p.id] ?? p.name} disabled={!on || !names} aria-label={`Name on the image for ${p.name}`}
+                      onChange={e => setRenamed(r => ({ ...r, [p.id]: e.target.value.replace(/[—–]/g, "-") }))}
+                      style={{ flex: 1, minWidth: 0, height: 38, padding: "0 10px", background: C.surface, border: `1px solid ${renamed[p.id] !== undefined && renamed[p.id] !== p.name ? C.amber : C.line}`, borderRadius: 8, color: C.text, fontFamily: C.font, fontSize: 16, outline: "none", opacity: on && names ? 1 : 0.4 }} />
+                  </div>
                 ); })}
               </div>
-              <div style={{ fontSize: 11, color: C.faint, marginTop: 5 }}>Tap one to leave it out. Names drop what comes after a dash.</div>
+              <div style={{ fontSize: 11, color: C.faint, marginTop: 5 }}>Tap a picture to leave it out. A name typed here is for the image only; the board keeps its own.</div>
             </div>
           </div>
         </div>
