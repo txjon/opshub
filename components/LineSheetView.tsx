@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ImageLightbox } from "@/components/DriveThumb";
 import { VerdictRow } from "@/components/LineSheetVerdicts";
+import { ReleaseImage, type ReleaseImagePiece } from "@/components/ReleaseImage";
 
 // THE LINE SHEET VIEW — one presentation, two seats. Releases sit on top
 // (their cards and open spots, Dec 2026); the verdict groups below hold
@@ -177,6 +178,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   // the viewer opened on a design's blank options: their card ids, in order
   // (a snapshot, so an answer that regroups the release never pulls one away)
   const [optsOf, setOptsOf] = useState<string[] | null>(null);
+  // the release image maker (HPD): the release it's open on
+  const [imageOf, setImageOf] = useState<string | null>(null);
   const [err, setErr] = useState("");
   // The layout, both seats (Jon, Nov 27): "list" = full cards, "grid" =
   // small tiles (3 across on a phone) to look over; a tile shows its answer,
@@ -604,6 +607,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         {[x.r.target_live_date ? `opens ${day(x.r.target_live_date)}` : "", x.r.window_close_date ? `closes ${day(x.r.window_close_date)}` : "", x.spots ? `${x.pieces} of ${x.pieces + x.spots} filled` : `${x.pieces} piece${x.pieces === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
         {x.spots > 0 && <span style={{ color: C.amber }}> · {x.spots} open</span>}
         {noSizes > 0 && x.pieces > 0 && <span style={{ color: C.amber }}> · {noSizes} without sizes</span>}
+        {staff && x.pieces > 0 && <button onClick={() => setImageOf(x.r.id)} title="One picture of the release, for an email or a story"
+          style={{ marginLeft: 12, background: "none", border: "none", borderBottom: `1px dotted ${C.dim}`, padding: 0, color: C.text, fontFamily: C.font, fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}>Make an image</button>}
       </div>
       {ch.length > 0 && (
         <div style={{ marginTop: 12, borderLeft: `3px solid ${C.amber}`, padding: "8px 12px", background: C.panel, borderRadius: 8, maxWidth: 640 }}>
@@ -720,6 +725,14 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
             : <div style={grid}>{g.list.map(it => card(it))}</div>}
         </section>
       ))}
+      {imageOf && (() => {
+        const x = relChips.find(c => c.r.id === imageOf);
+        if (!x) return null;
+        // what's decided: picked cards and other lines; options still open stay out
+        const pieces: ReleaseImagePiece[] = x.entries.flatMap(e => "it" in e ? [{ id: e.it.id, name: e.it.name || "", pictures: (e.it.images || []).map(m => m.driveId) }]
+          : "line" in e ? [{ id: e.line.id, name: e.line.name, pictures: e.line.thumb ? [e.line.thumb] : [] }] : []);
+        return <ReleaseImage title={x.r.title} pieces={pieces} palette={C} onClose={() => setImageOf(null)} />;
+      })()}
       {zoomed && (
         <ImageLightbox key={zoomed.id} preview driveFileId={zoomed.images[0].driveId} more={zoomed.images.slice(1).map(m => m.driveId)}
           title={zoomed.name || undefined} onClose={closeZoom}

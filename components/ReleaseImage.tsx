@@ -1,0 +1,226 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+
+// THE RELEASE IMAGE (Dec 9 2026, Jon: the client needs one picture of a
+// release for an email blast and an Instagram story). HPD makes it from the
+// planner's release section and sends it on; it never leaves the browser
+// until it's downloaded. Story = 1080×1920; Email = 1200 wide, as tall as the
+// grid. Names on/off, black or white, any piece left out with a tap.
+// Copy rule: client-facing, so no em-dashes in anything drawn here.
+
+export type ReleaseImagePiece = { id: string; name: string; pictures: string[] };
+type Palette = { bg: string; panel: string; surface: string; line: string; text: string; dim: string; faint: string; amber: string; font: string };
+type Format = "story" | "email";
+
+const src = (id: string) => `/api/files/thumbnail?id=${id}&thumb=1&size=1600`;
+// what a piece sells as: the part before " - " (the blank / version note is ours)
+const sellName = (n: string) => { const k = n.indexOf(" - "); return (k > 0 ? n.slice(0, k) : n).trim(); };
+
+function load(id: string): Promise<HTMLImageElement | null> {
+  return new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src(id); });
+}
+
+// draws one picture, or a front/back pair overlapping like the planner card
+function drawPictures(ctx: CanvasRenderingContext2D, ims: HTMLImageElement[], x: number, y: number, s: number) {
+  const fit = (im: HTMLImageElement, bx: number, by: number, bw: number, bh: number) => {
+    const k = Math.min(bw / im.naturalWidth, bh / im.naturalHeight);
+    const w = im.naturalWidth * k, h = im.naturalHeight * k;
+    ctx.drawImage(im, bx + (bw - w) / 2, by + (bh - h) / 2, w, h);
+  };
+  const pad = s * 0.04;
+  if (ims.length > 1) {
+    const w = (s - 2 * pad) * 0.62, h = (s - 2 * pad) * 0.92, top = y + (s - h) / 2;
+    fit(ims[1], x + s - pad - w, top, w, h);
+    ctx.save(); ctx.globalCompositeOperation = "multiply";
+    fit(ims[0], x + pad, top, w, h);
+    ctx.restore();
+  } else if (ims[0]) fit(ims[0], x + pad, y + pad, s - 2 * pad, s - 2 * pad);
+}
+
+function wrap(ctx: CanvasRenderingContext2D, text: string, max: number, lines: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean), out: string[] = [];
+  let cur = "";
+  for (const w of words) {
+    const t = cur ? `${cur} ${w}` : w;
+    if (ctx.measureText(t).width <= max || !cur) cur = t;
+    else { out.push(cur); cur = w; if (out.length === lines) break; }
+  }
+  if (out.length < lines && cur) out.push(cur);
+  if (out.length === lines && words.join(" ").length > out.join(" ").length) {
+    let last = out[lines - 1];
+    while (last.length > 1 && ctx.measureText(`${last}…`).width > max) last = last.slice(0, -1);
+    out[lines - 1] = `${last.trimEnd()}…`;
+  }
+  return out;
+}
+
+async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o: { format: Format; names: boolean; dark: boolean; heading: string; font: string }, cache: Map<string, HTMLImageElement | null>) {
+  const story = o.format === "story";
+  const W = story ? 1080 : 1200, P = story ? 72 : 60, G = story ? 22 : 24;
+  const n = Math.max(1, pieces.length);
+  const headH = o.heading.trim() ? (story ? 150 : 120) : 0;
+  const labelH = o.names ? (story ? 76 : 84) : 0;
+  const aw = W - 2 * P;
+  let cols: number, cell: number, H: number;
+  if (story) {
+    // the biggest pictures that fit the story's height
+    H = 1920;
+    const ah = H - 2 * P - headH;
+    let best = { c: 1, s: 0 };
+    for (let c = 1; c <= n; c++) {
+      const r = Math.ceil(n / c);
+      const s = Math.min((aw - (c - 1) * G) / c, (ah - (r - 1) * G) / r - labelH);
+      if (s > best.s) best = { c, s };
+    }
+    cols = best.c; cell = Math.floor(best.s);
+  } else {
+    cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
+    cell = Math.floor((aw - (cols - 1) * G) / cols);
+    const r = Math.ceil(n / cols);
+    H = P * 2 + headH + r * (cell + labelH) + (r - 1) * G;
+  }
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+  const bg = o.dark ? "#0a0a0a" : "#ffffff", ink = o.dark ? "#ffffff" : "#0a0a0a";
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+  const rows = Math.ceil(n / cols);
+  const gridH = rows * (cell + labelH) + (rows - 1) * G;
+  // a story centers its grid in the room under the heading; an email is as tall as it needs
+  const top = P + headH + (story ? Math.max(0, (H - 2 * P - headH - gridH) / 2) : 0);
+  if (headH) {
+    ctx.fillStyle = ink; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    let size = story ? 64 : 52;
+    ctx.font = `900 ${size}px ${o.font}`;
+    const t = o.heading.trim().toUpperCase();
+    while (size > 24 && ctx.measureText(t).width > aw) { size -= 2; ctx.font = `900 ${size}px ${o.font}`; }
+    ctx.fillText(t, W / 2, P + headH / 2 - (story ? 10 : 6));
+  }
+  for (let i = 0; i < pieces.length; i++) {
+    const r = Math.floor(i / cols), c = i % cols;
+    const inRow = r === rows - 1 ? pieces.length - r * cols : cols;
+    const rowW = inRow * cell + (inRow - 1) * G;
+    const x = (W - rowW) / 2 + c * (cell + G), y = top + r * (cell + labelH + G);
+    // white tile: mockups are shot on white, so they sit clean on black too
+    ctx.fillStyle = "#ffffff";
+    const rad = Math.round(cell * 0.05);
+    ctx.beginPath(); (ctx as any).roundRect ? (ctx as any).roundRect(x, y, cell, cell, rad) : ctx.rect(x, y, cell, cell); ctx.fill();
+    const ims: HTMLImageElement[] = [];
+    for (const id of pieces[i].pictures.slice(0, 2)) {
+      if (!cache.has(id)) cache.set(id, await load(id));
+      const im = cache.get(id); if (im) ims.push(im);
+    }
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, cell, cell); ctx.clip();
+    drawPictures(ctx, ims, x, y, cell);
+    ctx.restore();
+    if (labelH) {
+      const size = Math.max(18, Math.min(story ? 30 : 32, Math.round(cell * 0.075)));
+      ctx.font = `800 ${size}px ${o.font}`; ctx.fillStyle = ink; ctx.textAlign = "center"; ctx.textBaseline = "top";
+      wrap(ctx, sellName(pieces[i].name).toUpperCase(), cell, 2).forEach((ln, k) => ctx.fillText(ln, x + cell / 2, y + cell + 14 + k * size * 1.15));
+    }
+  }
+}
+
+export function ReleaseImage({ title, pieces, palette: C, onClose }: { title: string; pieces: ReleaseImagePiece[]; palette: Palette; onClose: () => void }) {
+  const [format, setFormat] = useState<Format>("story");
+  const [names, setNames] = useState(true);
+  const [dark, setDark] = useState(true);
+  const [heading, setHeading] = useState(title);
+  const [off, setOff] = useState<string[]>([]);
+  const [busy, setBusy] = useState(true);
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const cache = useRef(new Map<string, HTMLImageElement | null>());
+  const shown = pieces.filter(p => !off.includes(p.id) && p.pictures.length);
+  const run = useRef(0);
+  useEffect(() => {
+    const me = ++run.current;
+    if (!canvas.current) return;
+    setBusy(true);
+    // draw off-screen, then swap in: a slow picture never flashes a half-drawn grid
+    const off = document.createElement("canvas");
+    render(off, shown, { format, names, dark, heading, font: C.font }, cache.current).then(() => {
+      if (me !== run.current || !canvas.current) return;
+      canvas.current.width = off.width; canvas.current.height = off.height;
+      canvas.current.getContext("2d")!.drawImage(off, 0, 0);
+      setBusy(false);
+    });
+  }, [format, names, dark, heading, off.join(","), pieces.length]);
+
+  const download = () => {
+    canvas.current?.toBlob(b => {
+      if (!b) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(b);
+      a.download = `${(heading.trim() || title).replace(/[\\/:*?"<>|]+/g, "")} ${format === "story" ? "story" : "email"}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }, "image/png");
+  };
+
+  const seg = (on: boolean): React.CSSProperties => ({ flex: 1, height: 36, border: `1px solid ${on ? C.text : C.line}`, background: on ? C.text : "transparent", color: on ? C.bg : C.dim, borderRadius: 8, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer" });
+  const label: React.CSSProperties = { fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: C.faint, marginBottom: 6 };
+  return (
+    <div onClick={e => { if (e.target === e.currentTarget) onClose(); }} style={{ position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,.78)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
+      <div style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 16, width: "100%", maxWidth: 860, maxHeight: "calc(100vh - 24px)", overflow: "auto", fontFamily: C.font, color: C.text }}>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "16px 18px 0" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={label}>Release image</div>
+            <div style={{ fontSize: 16, fontWeight: 900, textTransform: "uppercase" }}>{title}</div>
+          </div>
+          <button onClick={onClose} aria-label="Close" style={{ width: 36, height: 36, borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontSize: 18, cursor: "pointer" }}>×</button>
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 18, padding: 18 }}>
+          <div style={{ flex: "1 1 300px", minWidth: 0, display: "flex", justifyContent: "center", alignItems: "flex-start", background: C.surface, borderRadius: 12, padding: 12, position: "relative" }}>
+            <canvas ref={canvas} style={{ maxWidth: "100%", maxHeight: "62vh", height: "auto", borderRadius: 6, boxShadow: "0 4px 24px rgba(0,0,0,.4)" }} />
+            {busy && <div style={{ position: "absolute", top: 18, left: 0, right: 0, textAlign: "center", fontSize: 11, color: C.faint }}>Drawing…</div>}
+          </div>
+          <div style={{ flex: "1 1 240px", minWidth: 0, display: "flex", flexDirection: "column", gap: 16 }}>
+            <div>
+              <div style={label}>For</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button onClick={() => setFormat("story")} style={seg(format === "story")}>Story 9:16</button>
+                <button onClick={() => setFormat("email")} style={seg(format === "email")}>Email</button>
+              </div>
+            </div>
+            <div>
+              <div style={label}>Background</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button onClick={() => setDark(true)} style={seg(dark)}>Black</button>
+                <button onClick={() => setDark(false)} style={seg(!dark)}>White</button>
+              </div>
+            </div>
+            <div>
+              <div style={label}>Names</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button onClick={() => setNames(true)} style={seg(names)}>On</button>
+                <button onClick={() => setNames(false)} style={seg(!names)}>Off</button>
+              </div>
+            </div>
+            <div>
+              <div style={label}>Heading</div>
+              <input value={heading} onChange={e => setHeading(e.target.value.replace(/[—–]/g, "-"))} placeholder="None" maxLength={60}
+                style={{ width: "100%", boxSizing: "border-box", height: 40, padding: "0 12px", background: C.surface, border: `1px solid ${C.line}`, borderRadius: 8, color: C.text, fontFamily: C.font, fontSize: 16, outline: "none" }} />
+              <div style={{ fontSize: 11, color: C.faint, marginTop: 5 }}>Clear it for no heading.</div>
+            </div>
+            <div>
+              <div style={label}>Pieces · {shown.length} of {pieces.length}</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {pieces.map(p => { const on = !off.includes(p.id); return (
+                  <button key={p.id} onClick={() => setOff(o => on ? [...o, p.id] : o.filter(x => x !== p.id))} aria-pressed={on} title={`${on ? "Leave out" : "Put back"} ${p.name}`}
+                    style={{ width: 48, height: 48, padding: 0, borderRadius: 8, overflow: "hidden", background: "#fff", border: `2px solid ${on ? C.text : "transparent"}`, opacity: on ? 1 : 0.35, cursor: "pointer" }}>
+                    {p.pictures[0] && <img src={`/api/files/thumbnail?id=${p.pictures[0]}&thumb=1&size=200`} alt="" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />}
+                  </button>
+                ); })}
+              </div>
+              <div style={{ fontSize: 11, color: C.faint, marginTop: 5 }}>Tap one to leave it out. Names drop what comes after a dash.</div>
+            </div>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 10, padding: "14px 18px 18px", borderTop: `1px solid ${C.line}` }}>
+          <button onClick={onClose} style={{ flex: 1, height: 44, borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontFamily: C.font, fontSize: 12, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer" }}>Close</button>
+          <button onClick={download} disabled={busy || !shown.length} style={{ flex: 2, height: 44, borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontFamily: C.font, fontSize: 12, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", opacity: busy || !shown.length ? 0.5 : 1 }}>Download PNG</button>
+        </div>
+      </div>
+    </div>
+  );
+}
