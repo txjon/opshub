@@ -490,6 +490,13 @@ export function DesignFolder({ sheetId, cardId: openedFrom, items, clientName, a
                   onClick={() => { if (picked.length === 1 && !archived) swap(c, picked[0]); else if (picked.length > 1) setErr("Pick one file to swap a card's mockup"); }}
                   style={{ position: "relative", minWidth: 0, background: C.panel, borderRadius: 12, overflow: "hidden", border: `2px solid ${over === `card:${c.id}` ? C.amber : C.line2}`, cursor: picked.length === 1 ? "copy" : "default" }}>
                   <div style={{ aspectRatio: "1", background: "#fff" }}>{face && <Thumb id={face} fit="contain" />}</div>
+                  {/* the card's mockup(s), as the client sees them: one link per picture */}
+                  {(c.images || []).filter((im: any) => im?.driveId).slice(0, 2).map((im: any, k: number, all: any[]) => (
+                    <a key={im.driveId} href={`/api/files/view/${encodeURIComponent(im.name || `${c.name || "mockup"}.png`)}?id=${im.driveId}&download=1`} download={im.name || undefined}
+                      draggable={false} onClick={e => e.stopPropagation()} onDragStart={e => { e.preventDefault(); e.stopPropagation(); }}
+                      aria-label={`Download ${im.name || c.name || "mockup"}`} title={all.length > 1 ? `Download ${k === 0 ? "front" : "back"}` : "Download"}
+                      style={{ position: "absolute", top: 6, right: (archived ? 6 : 36) + k * 30, width: 24, height: 24, borderRadius: 999, background: "rgba(10,10,10,.82)", color: "#fff", fontSize: 13, lineHeight: "24px", textAlign: "center", textDecoration: "none", fontWeight: 700 }}>↓</a>
+                  ))}
                   {!archived && <button onClick={e => { e.stopPropagation(); takeOff(c); }} aria-label={`Take ${c.name || "this card"} off the board`} title="Take off the board" style={{ position: "absolute", top: 6, right: 6, width: 24, height: 24, borderRadius: 999, border: "none", background: "rgba(10,10,10,.82)", color: "#fff", fontSize: 14, cursor: "pointer", lineHeight: 1 }}>×</button>}
                   <div style={{ padding: "8px 9px 10px" }}>
                     {numberOf(c) && <div style={{ fontFamily: C.mono, fontSize: 10.5, color: C.faint }}>#{numberOf(c)}</div>}
