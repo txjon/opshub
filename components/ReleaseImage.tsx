@@ -25,21 +25,62 @@ const loadUrl = (url: string): Promise<HTMLImageElement | null> =>
 // the original; if the browser can't draw it (a PSD, a failed fetch), the thumbnail
 const load = async (id: string) => (await loadUrl(original(id))) || loadUrl(thumb(id));
 
-// draws one picture, or a front/back pair overlapping like the planner card
-function drawPictures(ctx: CanvasRenderingContext2D, ims: HTMLImageElement[], x: number, y: number, s: number) {
+// the garment's own box inside a mockup file: mockups carry wide white
+// margins, and drawing the whole file left the pictures small in their cells
+// (Jon, Dec 9). Found on a small copy: anything not near-white counts.
+const boxes = new WeakMap<HTMLImageElement, { x: number; y: number; w: number; h: number }>();
+function boxOf(im: HTMLImageElement) {
+  const got = boxes.get(im); if (got) return got;
+  const full = { x: 0, y: 0, w: im.naturalWidth, h: im.naturalHeight };
+  let box = full;
+  try {
+    const k = Math.min(1, 300 / Math.max(im.naturalWidth, im.naturalHeight));
+    const w = Math.max(1, Math.round(im.naturalWidth * k)), h = Math.max(1, Math.round(im.naturalHeight * k));
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const cx = c.getContext("2d")!; cx.drawImage(im, 0, 0, w, h);
+    const d = cx.getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (d[i + 3] > 20 && Math.min(d[i], d[i + 1], d[i + 2]) < 238) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 > x0 && y1 > y0) {
+      const m = 2;   // a hair of white kept round the garment
+      x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(w - 1, x1 + m); y1 = Math.min(h - 1, y1 + m);
+      box = { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
+      box.w = Math.min(box.w, im.naturalWidth - box.x); box.h = Math.min(box.h, im.naturalHeight - box.y);
+    }
+  } catch { box = full; }
+  boxes.set(im, box);
+  return box;
+}
+
+// draws one picture, or a front/back pair overlapping like the planner card,
+// as big as the cell allows
+function drawPictures(ctx: CanvasRenderingContext2D, ims: HTMLImageElement[], x: number, y: number, cw: number, ch: number) {
   const fit = (im: HTMLImageElement, bx: number, by: number, bw: number, bh: number) => {
-    const k = Math.min(bw / im.naturalWidth, bh / im.naturalHeight);
-    const w = im.naturalWidth * k, h = im.naturalHeight * k;
-    ctx.drawImage(im, bx + (bw - w) / 2, by + (bh - h) / 2, w, h);
+    const b = boxOf(im);
+    const k = Math.min(bw / b.w, bh / b.h);
+    const w = b.w * k, h = b.h * k;
+    ctx.drawImage(im, b.x, b.y, b.w, b.h, bx + (bw - w) / 2, by + (bh - h) / 2, w, h);
   };
-  const pad = s * 0.04;
+  const pad = Math.min(cw, ch) * 0.04;
+  const iw = cw - 2 * pad, ih = ch - 2 * pad;
   if (ims.length > 1) {
-    const w = (s - 2 * pad) * 0.62, h = (s - 2 * pad) * 0.92, top = y + (s - h) / 2;
-    fit(ims[1], x + s - pad - w, top, w, h);
+    const w = iw * 0.64, h = ih * 0.9;
+    fit(ims[1], x + pad + iw - w, y + pad, w, h);
     ctx.save(); ctx.globalCompositeOperation = "multiply";
-    fit(ims[0], x + pad, top, w, h);
+    fit(ims[0], x + pad, y + pad + ih - h, w, h);
     ctx.restore();
-  } else if (ims[0]) fit(ims[0], x + pad, y + pad, s - 2 * pad, s - 2 * pad);
+  } else if (ims[0]) fit(ims[0], x + pad, y + pad, iw, ih);
+}
+
+// a piece's shape (height over width) once its margins are gone
+function shapeOf(ims: HTMLImageElement[]) {
+  if (!ims.length) return 1;
+  if (ims.length > 1) return 1;
+  const b = boxOf(ims[0]);
+  return b.h / b.w;
 }
 
 function wrap(ctx: CanvasRenderingContext2D, text: string, max: number, lines: number): string[] {
@@ -73,53 +114,64 @@ function fits(ctx: CanvasRenderingContext2D, text: string, max: number, lines: n
 
 async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o: { format: Format; names: boolean; sizes: boolean; dark: boolean; heading: string; font: string }, cache: Map<string, HTMLImageElement | null>) {
   const story = o.format === "story";
-  const W = story ? 1080 : 1200, P = story ? 72 : 60, G = story ? 22 : 24;
+  // a story keeps room top and bottom for Instagram's own bars; its sides run tighter
+  const W = story ? 1080 : 1200, P = story ? 72 : 48, PX = story ? 40 : 48, G = story ? 20 : 24;
   const n = Math.max(1, pieces.length);
   const headH = o.heading.trim() ? (story ? 150 : 120) : 0;
-  const aw = W - 2 * P;
+  const aw = W - 2 * PX;
+  // every picture at once, before laying out (originals are 1-4 MB each):
+  // the layout needs each garment's shape
+  await Promise.all(Array.from(new Set(pieces.flatMap(p => p.pictures.slice(0, 2)))).filter(id => !cache.has(id)).map(async id => { cache.set(id, await load(id)); }));
+  const imsOf = pieces.map(p => p.pictures.slice(0, 2).map(id => cache.get(id)).filter(Boolean) as HTMLImageElement[]);
+  const shapes = imsOf.map(shapeOf);
   // the room under each picture: its name, then its sizes (1 line). Names get
   // 2 lines; a long one shrinks a little to fit, and if one still won't, every
   // name gets a 3rd line (Jon, Dec 9: long names were getting cut)
   const sizeH = o.sizes ? (story ? 40 : 44) : 0;
+  // how big the pictures come out in cells this size: the sum of their areas
+  const filled = (cw: number, chh: number) => shapes.reduce((t, sh) => { const w = Math.min(cw, chh / sh); return t + w * w * sh; }, 0);
   const layout = (nameLines: number) => {
     const nameH = o.names ? (story ? 76 : 84) + (nameLines - 2) * (story ? 34 : 36) : 0;
     const labelH = nameH + sizeH;
-    let cols: number, cell: number, H: number;
+    let cols: number, cw: number, ch: number, H: number;
     if (story) {
-      // the biggest pictures that fit the story's height
+      // the column count that makes the pictures biggest in the story's frame
       H = 1920;
       const ah = H - 2 * P - headH;
-      let best = { c: 1, s: 0 };
+      let best = { c: 1, w: 0, h: 0, a: -1 };
       for (let c = 1; c <= n; c++) {
         const r = Math.ceil(n / c);
-        const s = Math.min((aw - (c - 1) * G) / c, (ah - (r - 1) * G) / r - labelH);
-        if (s > best.s) best = { c, s };
+        const w = (aw - (c - 1) * G) / c, h = (ah - (r - 1) * G) / r - labelH;
+        if (w <= 0 || h <= 0) continue;
+        const a = filled(w, h);
+        if (a > best.a) best = { c, w, h, a };
       }
-      cols = best.c; cell = Math.floor(best.s);
+      cols = best.c; cw = Math.floor(best.w); ch = Math.floor(best.h);
     } else {
       cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
-      cell = Math.floor((aw - (cols - 1) * G) / cols);
+      cw = Math.floor((aw - (cols - 1) * G) / cols);
+      // cells as tall as the garments need, not forced square
+      const sorted = [...shapes].sort((p, q) => p - q), mid = sorted[Math.floor(sorted.length / 2)] || 1;
+      ch = Math.round(cw * Math.max(0.75, Math.min(1.3, mid)));
       const r = Math.ceil(n / cols);
-      H = P * 2 + headH + r * (cell + labelH) + (r - 1) * G;
+      H = P * 2 + headH + r * (ch + labelH) + (r - 1) * G;
     }
-    return { nameLines, nameH, labelH, cols, cell, H };
+    return { nameLines, nameH, labelH, cols, cw, ch, H };
   };
   const mctx = document.createElement("canvas").getContext("2d")!;
   const baseOf = (cell: number) => Math.max(18, Math.min(story ? 30 : 32, Math.round(cell * 0.075)));
   // each name's size: the base, down to 75% of it, the biggest that fits
   const sizesFor = (L: ReturnType<typeof layout>) => pieces.map(p => {
-    const base = baseOf(L.cell), t = p.name.trim().toUpperCase();
+    const base = baseOf(L.cw), t = p.name.trim().toUpperCase();
     for (let sz = base; sz >= Math.max(15, Math.round(base * 0.75)); sz--) {
       mctx.font = `800 ${sz}px ${o.font}`;
-      if (fits(mctx, t, L.cell, L.nameLines)) return sz;
+      if (fits(mctx, t, L.cw, L.nameLines)) return sz;
     }
     return null;
   });
   let L = layout(2), nameSize = sizesFor(L);
   if (o.names && nameSize.some(z => z == null)) { L = layout(3); nameSize = sizesFor(L); }
-  const { nameH, labelH, cols, cell, H } = L;
-  // every picture at once, before drawing (originals are 1-4 MB each)
-  await Promise.all(Array.from(new Set(pieces.flatMap(p => p.pictures.slice(0, 2)))).filter(id => !cache.has(id)).map(async id => { cache.set(id, await load(id)); }));
+  const { nameH, labelH, cols, cw, ch, H } = L;
   canvas.width = W * SCALE; canvas.height = H * SCALE;
   const ctx = canvas.getContext("2d")!;
   ctx.scale(SCALE, SCALE);   // drawn in platform units, stored at 2x
@@ -128,7 +180,7 @@ async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o:
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
 
   const rows = Math.ceil(n / cols);
-  const gridH = rows * (cell + labelH) + (rows - 1) * G;
+  const gridH = rows * (ch + labelH) + (rows - 1) * G;
   // a story centers its grid in the room under the heading; an email is as tall as it needs
   const top = P + headH + (story ? Math.max(0, (H - 2 * P - headH - gridH) / 2) : 0);
   if (headH) {
@@ -142,34 +194,29 @@ async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o:
   for (let i = 0; i < pieces.length; i++) {
     const r = Math.floor(i / cols), c = i % cols;
     const inRow = r === rows - 1 ? pieces.length - r * cols : cols;
-    const rowW = inRow * cell + (inRow - 1) * G;
-    const x = (W - rowW) / 2 + c * (cell + G), y = top + r * (cell + labelH + G);
+    const rowW = inRow * cw + (inRow - 1) * G;
+    const x = (W - rowW) / 2 + c * (cw + G), y = top + r * (ch + labelH + G);
     // white tile: mockups are shot on white, so they sit clean on black too
     ctx.fillStyle = "#ffffff";
-    const rad = Math.round(cell * 0.05);
-    ctx.beginPath(); (ctx as any).roundRect ? (ctx as any).roundRect(x, y, cell, cell, rad) : ctx.rect(x, y, cell, cell); ctx.fill();
-    const ims: HTMLImageElement[] = [];
-    for (const id of pieces[i].pictures.slice(0, 2)) {
-      if (!cache.has(id)) cache.set(id, await load(id));
-      const im = cache.get(id); if (im) ims.push(im);
-    }
-    ctx.save(); ctx.beginPath(); ctx.rect(x, y, cell, cell); ctx.clip();
-    drawPictures(ctx, ims, x, y, cell);
+    const rad = Math.round(Math.min(cw, ch) * 0.05);
+    ctx.beginPath(); (ctx as any).roundRect ? (ctx as any).roundRect(x, y, cw, ch, rad) : ctx.rect(x, y, cw, ch); ctx.fill();
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, cw, ch); ctx.clip();
+    drawPictures(ctx, imsOf[i], x, y, cw, ch);
     ctx.restore();
-    const base = baseOf(cell), size = nameSize[i] ?? Math.max(15, Math.round(base * 0.75));
-    let ty = y + cell + 14;
+    const base = baseOf(cw), size = nameSize[i] ?? Math.max(15, Math.round(base * 0.75));
+    let ty = y + ch + 14;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
     if (nameH) {
       ctx.font = `800 ${size}px ${o.font}`; ctx.fillStyle = ink;
-      const lines = wrap(ctx, pieces[i].name.trim().toUpperCase(), cell, L.nameLines);   // cuts only past 3 lines at the smallest size
-      lines.forEach((ln, k) => ctx.fillText(ln, x + cell / 2, ty + k * size * 1.15));
+      const lines = wrap(ctx, pieces[i].name.trim().toUpperCase(), cw, L.nameLines);   // cuts only past 3 lines at the smallest size
+      lines.forEach((ln, k) => ctx.fillText(ln, x + cw / 2, ty + k * size * 1.15));
       ty += lines.length * size * 1.15 + 6;
     }
     const sz = pieces[i].sizes || [];
     if (sizeH && sz.length) {
       const s2 = Math.max(15, Math.round(base * 0.8));
       ctx.font = `700 ${s2}px ${o.font}`; ctx.fillStyle = o.dark ? "rgba(255,255,255,.62)" : "rgba(10,10,10,.58)";
-      ctx.fillText(wrap(ctx, sz.join("  "), cell, 1)[0] || "", x + cell / 2, ty);
+      ctx.fillText(wrap(ctx, sz.join("  "), cw, 1)[0] || "", x + cw / 2, ty);
     }
   }
 }
