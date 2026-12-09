@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 // release for an email blast and an Instagram story). HPD makes it from the
 // planner's release section and sends it on; it never leaves the browser
 // until it's downloaded. Story = 1080×1920; Email = 1200 wide, as tall as the
-// grid. Names on/off, black or white, any piece left out with a tap. Names
+// grid; both saved at 2x, as JPEG. Names on/off, black or white, any piece left out with a tap. Names
 // start as the board's and can be retyped here for the image only (Jon: the
 // image shows what's on the board; a blast may want a shorter one).
 // Copy rule: client-facing, so no em-dashes in anything drawn here.
@@ -14,11 +14,16 @@ export type ReleaseImagePiece = { id: string; name: string; pictures: string[]; 
 type Palette = { bg: string; panel: string; surface: string; line: string; text: string; dim: string; faint: string; amber: string; font: string };
 type Format = "story" | "email";
 
-const src = (id: string) => `/api/files/thumbnail?id=${id}&thumb=1&size=1600`;
-
-function load(id: string): Promise<HTMLImageElement | null> {
-  return new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src(id); });
-}
+// drawn at twice the platform size and from the ORIGINAL mockup files
+// (Jon, Dec 9: zoomed in, Drive's 1600px JPEG thumbs at 1x read low res).
+// Instagram and email tools scale it down; zoomed in, it holds.
+const SCALE = 2;
+const original = (id: string) => `/api/files/view/mockup?id=${id}`;
+const thumb = (id: string) => `/api/files/thumbnail?id=${id}&thumb=1&size=1600`;
+const loadUrl = (url: string): Promise<HTMLImageElement | null> =>
+  new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = url; });
+// the original; if the browser can't draw it (a PSD, a failed fetch), the thumbnail
+const load = async (id: string) => (await loadUrl(original(id))) || loadUrl(thumb(id));
 
 // draws one picture, or a front/back pair overlapping like the planner card
 function drawPictures(ctx: CanvasRenderingContext2D, ims: HTMLImageElement[], x: number, y: number, s: number) {
@@ -113,8 +118,12 @@ async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o:
   let L = layout(2), nameSize = sizesFor(L);
   if (o.names && nameSize.some(z => z == null)) { L = layout(3); nameSize = sizesFor(L); }
   const { nameH, labelH, cols, cell, H } = L;
-  canvas.width = W; canvas.height = H;
+  // every picture at once, before drawing (originals are 1-4 MB each)
+  await Promise.all(Array.from(new Set(pieces.flatMap(p => p.pictures.slice(0, 2)))).filter(id => !cache.has(id)).map(async id => { cache.set(id, await load(id)); }));
+  canvas.width = W * SCALE; canvas.height = H * SCALE;
   const ctx = canvas.getContext("2d")!;
+  ctx.scale(SCALE, SCALE);   // drawn in platform units, stored at 2x
+  ctx.imageSmoothingQuality = "high";
   const bg = o.dark ? "#0a0a0a" : "#ffffff", ink = o.dark ? "#ffffff" : "#0a0a0a";
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
 
@@ -197,10 +206,11 @@ export function ReleaseImage({ title, pieces, palette: C, onClose }: { title: st
       if (!b) return;
       const a = document.createElement("a");
       a.href = URL.createObjectURL(b);
-      a.download = `${(heading.trim() || title).replace(/[\\/:*?"<>|]+/g, "")} ${format === "story" ? "story" : "email"}.png`;
+      a.download = `${(heading.trim() || title).replace(/[\\/:*?"<>|]+/g, "")} ${format === "story" ? "story" : "email"}.jpg`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    }, "image/png");
+    // JPEG: at 2x a PNG of photos runs 10 MB+, past email tools' upload limits
+    }, "image/jpeg", 0.92);
   };
 
   const seg = (on: boolean): React.CSSProperties => ({ flex: 1, height: 36, border: `1px solid ${on ? C.text : C.line}`, background: on ? C.text : "transparent", color: on ? C.bg : C.dim, borderRadius: 8, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer" });
@@ -277,7 +287,7 @@ export function ReleaseImage({ title, pieces, palette: C, onClose }: { title: st
         </div>
         <div style={{ display: "flex", gap: 10, padding: "14px 18px 18px", borderTop: `1px solid ${C.line}` }}>
           <button onClick={onClose} style={{ flex: 1, height: 44, borderRadius: 999, border: `1px solid ${C.line}`, background: "transparent", color: C.text, fontFamily: C.font, fontSize: 12, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer" }}>Close</button>
-          <button onClick={download} disabled={busy || !shown.length} style={{ flex: 2, height: 44, borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontFamily: C.font, fontSize: 12, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", opacity: busy || !shown.length ? 0.5 : 1 }}>Download PNG</button>
+          <button onClick={download} disabled={busy || !shown.length} style={{ flex: 2, height: 44, borderRadius: 999, border: "none", background: C.amber, color: C.bg, fontFamily: C.font, fontSize: 12, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer", opacity: busy || !shown.length ? 0.5 : 1 }}>Download image</button>
         </div>
       </div>
     </div>
