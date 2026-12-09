@@ -729,8 +729,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         const x = relChips.find(c => c.r.id === imageOf);
         if (!x) return null;
         // what's decided: picked cards and other lines; options still open stay out
-        const pieces: ReleaseImagePiece[] = x.entries.flatMap(e => "it" in e ? [{ id: e.it.id, name: e.it.name || "", pictures: (e.it.images || []).map(m => m.driveId) }]
-          : "line" in e ? [{ id: e.line.id, name: e.line.name, pictures: e.line.thumb ? [e.line.thumb] : [] }] : []);
+        const pieces: ReleaseImagePiece[] = x.entries.flatMap(e => "it" in e ? [{ id: e.it.id, name: e.it.name || "", pictures: (e.it.images || []).map(m => m.driveId), sizes: e.sizes || null }]
+          : "line" in e ? [{ id: e.line.id, name: e.line.name, pictures: e.line.thumb ? [e.line.thumb] : [], sizes: e.line.sizes || null }] : []);
         return <ReleaseImage title={x.r.title} pieces={pieces} palette={C} onClose={() => setImageOf(null)} />;
       })()}
       {zoomed && (

@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 // image shows what's on the board; a blast may want a shorter one).
 // Copy rule: client-facing, so no em-dashes in anything drawn here.
 
-export type ReleaseImagePiece = { id: string; name: string; pictures: string[] };
+export type ReleaseImagePiece = { id: string; name: string; pictures: string[]; sizes?: string[] | null };
 type Palette = { bg: string; panel: string; surface: string; line: string; text: string; dim: string; faint: string; amber: string; font: string };
 type Format = "story" | "email";
 
@@ -54,12 +54,14 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number, lines: n
   return out;
 }
 
-async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o: { format: Format; names: boolean; dark: boolean; heading: string; font: string }, cache: Map<string, HTMLImageElement | null>) {
+async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o: { format: Format; names: boolean; sizes: boolean; dark: boolean; heading: string; font: string }, cache: Map<string, HTMLImageElement | null>) {
   const story = o.format === "story";
   const W = story ? 1080 : 1200, P = story ? 72 : 60, G = story ? 22 : 24;
   const n = Math.max(1, pieces.length);
   const headH = o.heading.trim() ? (story ? 150 : 120) : 0;
-  const labelH = o.names ? (story ? 76 : 84) : 0;
+  // the room under each picture: its name (2 lines), then its sizes (1)
+  const nameH = o.names ? (story ? 76 : 84) : 0, sizeH = o.sizes ? (story ? 40 : 44) : 0;
+  const labelH = nameH + sizeH;
   const aw = W - 2 * P;
   let cols: number, cell: number, H: number;
   if (story) {
@@ -113,10 +115,20 @@ async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o:
     ctx.save(); ctx.beginPath(); ctx.rect(x, y, cell, cell); ctx.clip();
     drawPictures(ctx, ims, x, y, cell);
     ctx.restore();
-    if (labelH) {
-      const size = Math.max(18, Math.min(story ? 30 : 32, Math.round(cell * 0.075)));
-      ctx.font = `800 ${size}px ${o.font}`; ctx.fillStyle = ink; ctx.textAlign = "center"; ctx.textBaseline = "top";
-      wrap(ctx, pieces[i].name.trim().toUpperCase(), cell, 2).forEach((ln, k) => ctx.fillText(ln, x + cell / 2, y + cell + 14 + k * size * 1.15));
+    const size = Math.max(18, Math.min(story ? 30 : 32, Math.round(cell * 0.075)));
+    let ty = y + cell + 14;
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    if (nameH) {
+      ctx.font = `800 ${size}px ${o.font}`; ctx.fillStyle = ink;
+      const lines = wrap(ctx, pieces[i].name.trim().toUpperCase(), cell, 2);
+      lines.forEach((ln, k) => ctx.fillText(ln, x + cell / 2, ty + k * size * 1.15));
+      ty += lines.length * size * 1.15 + 6;
+    }
+    const sz = pieces[i].sizes || [];
+    if (sizeH && sz.length) {
+      const s2 = Math.max(15, Math.round(size * 0.8));
+      ctx.font = `700 ${s2}px ${o.font}`; ctx.fillStyle = o.dark ? "rgba(255,255,255,.62)" : "rgba(10,10,10,.58)";
+      ctx.fillText(wrap(ctx, sz.join("  "), cell, 1)[0] || "", x + cell / 2, ty);
     }
   }
 }
@@ -124,6 +136,7 @@ async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o:
 export function ReleaseImage({ title, pieces, palette: C, onClose }: { title: string; pieces: ReleaseImagePiece[]; palette: Palette; onClose: () => void }) {
   const [format, setFormat] = useState<Format>("story");
   const [names, setNames] = useState(true);
+  const [sizes, setSizes] = useState(false);
   const [dark, setDark] = useState(true);
   const [heading, setHeading] = useState(title);
   const [off, setOff] = useState<string[]>([]);
@@ -139,13 +152,13 @@ export function ReleaseImage({ title, pieces, palette: C, onClose }: { title: st
     setBusy(true);
     // draw off-screen, then swap in: a slow picture never flashes a half-drawn grid
     const off = document.createElement("canvas");
-    render(off, shown, { format, names, dark, heading, font: C.font }, cache.current).then(() => {
+    render(off, shown, { format, names, sizes, dark, heading, font: C.font }, cache.current).then(() => {
       if (me !== run.current || !canvas.current) return;
       canvas.current.width = off.width; canvas.current.height = off.height;
       canvas.current.getContext("2d")!.drawImage(off, 0, 0);
       setBusy(false);
     });
-  }, [format, names, dark, heading, off.join(","), JSON.stringify(renamed), pieces.length]);
+  }, [format, names, sizes, dark, heading, off.join(","), JSON.stringify(renamed), pieces.length]);
 
   const download = () => {
     canvas.current?.toBlob(b => {
@@ -196,6 +209,14 @@ export function ReleaseImage({ title, pieces, palette: C, onClose }: { title: st
                 <button onClick={() => setNames(true)} style={seg(names)}>On</button>
                 <button onClick={() => setNames(false)} style={seg(!names)}>Off</button>
               </div>
+            </div>
+            <div>
+              <div style={label}>Sizes</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button onClick={() => setSizes(true)} style={seg(sizes)}>On</button>
+                <button onClick={() => setSizes(false)} style={seg(!sizes)}>Off</button>
+              </div>
+              {sizes && pieces.some(p => !off.includes(p.id) && !(p.sizes || []).length) && <div style={{ fontSize: 11, color: C.amber, marginTop: 5 }}>Some pieces have no sizes set on the release yet.</div>}
             </div>
             <div>
               <div style={label}>Heading</div>
