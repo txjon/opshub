@@ -54,33 +54,65 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number, lines: n
   return out;
 }
 
+// does the whole text fit in that many lines, nothing cut?
+function fits(ctx: CanvasRenderingContext2D, text: string, max: number, lines: number): boolean {
+  const words = text.split(/\s+/).filter(Boolean);
+  let n = 1, cur = "";
+  for (const w of words) {
+    if (ctx.measureText(w).width > max) return false;
+    const t = cur ? `${cur} ${w}` : w;
+    if (ctx.measureText(t).width <= max) cur = t; else { n++; cur = w; }
+  }
+  return n <= lines;
+}
+
 async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o: { format: Format; names: boolean; sizes: boolean; dark: boolean; heading: string; font: string }, cache: Map<string, HTMLImageElement | null>) {
   const story = o.format === "story";
   const W = story ? 1080 : 1200, P = story ? 72 : 60, G = story ? 22 : 24;
   const n = Math.max(1, pieces.length);
   const headH = o.heading.trim() ? (story ? 150 : 120) : 0;
-  // the room under each picture: its name (2 lines), then its sizes (1)
-  const nameH = o.names ? (story ? 76 : 84) : 0, sizeH = o.sizes ? (story ? 40 : 44) : 0;
-  const labelH = nameH + sizeH;
   const aw = W - 2 * P;
-  let cols: number, cell: number, H: number;
-  if (story) {
-    // the biggest pictures that fit the story's height
-    H = 1920;
-    const ah = H - 2 * P - headH;
-    let best = { c: 1, s: 0 };
-    for (let c = 1; c <= n; c++) {
-      const r = Math.ceil(n / c);
-      const s = Math.min((aw - (c - 1) * G) / c, (ah - (r - 1) * G) / r - labelH);
-      if (s > best.s) best = { c, s };
+  // the room under each picture: its name, then its sizes (1 line). Names get
+  // 2 lines; a long one shrinks a little to fit, and if one still won't, every
+  // name gets a 3rd line (Jon, Dec 9: long names were getting cut)
+  const sizeH = o.sizes ? (story ? 40 : 44) : 0;
+  const layout = (nameLines: number) => {
+    const nameH = o.names ? (story ? 76 : 84) + (nameLines - 2) * (story ? 34 : 36) : 0;
+    const labelH = nameH + sizeH;
+    let cols: number, cell: number, H: number;
+    if (story) {
+      // the biggest pictures that fit the story's height
+      H = 1920;
+      const ah = H - 2 * P - headH;
+      let best = { c: 1, s: 0 };
+      for (let c = 1; c <= n; c++) {
+        const r = Math.ceil(n / c);
+        const s = Math.min((aw - (c - 1) * G) / c, (ah - (r - 1) * G) / r - labelH);
+        if (s > best.s) best = { c, s };
+      }
+      cols = best.c; cell = Math.floor(best.s);
+    } else {
+      cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
+      cell = Math.floor((aw - (cols - 1) * G) / cols);
+      const r = Math.ceil(n / cols);
+      H = P * 2 + headH + r * (cell + labelH) + (r - 1) * G;
     }
-    cols = best.c; cell = Math.floor(best.s);
-  } else {
-    cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
-    cell = Math.floor((aw - (cols - 1) * G) / cols);
-    const r = Math.ceil(n / cols);
-    H = P * 2 + headH + r * (cell + labelH) + (r - 1) * G;
-  }
+    return { nameLines, nameH, labelH, cols, cell, H };
+  };
+  const mctx = document.createElement("canvas").getContext("2d")!;
+  const baseOf = (cell: number) => Math.max(18, Math.min(story ? 30 : 32, Math.round(cell * 0.075)));
+  // each name's size: the base, down to 75% of it, the biggest that fits
+  const sizesFor = (L: ReturnType<typeof layout>) => pieces.map(p => {
+    const base = baseOf(L.cell), t = p.name.trim().toUpperCase();
+    for (let sz = base; sz >= Math.max(15, Math.round(base * 0.75)); sz--) {
+      mctx.font = `800 ${sz}px ${o.font}`;
+      if (fits(mctx, t, L.cell, L.nameLines)) return sz;
+    }
+    return null;
+  });
+  let L = layout(2), nameSize = sizesFor(L);
+  if (o.names && nameSize.some(z => z == null)) { L = layout(3); nameSize = sizesFor(L); }
+  const { nameH, labelH, cols, cell, H } = L;
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d")!;
   const bg = o.dark ? "#0a0a0a" : "#ffffff", ink = o.dark ? "#ffffff" : "#0a0a0a";
@@ -115,18 +147,18 @@ async function render(canvas: HTMLCanvasElement, pieces: ReleaseImagePiece[], o:
     ctx.save(); ctx.beginPath(); ctx.rect(x, y, cell, cell); ctx.clip();
     drawPictures(ctx, ims, x, y, cell);
     ctx.restore();
-    const size = Math.max(18, Math.min(story ? 30 : 32, Math.round(cell * 0.075)));
+    const base = baseOf(cell), size = nameSize[i] ?? Math.max(15, Math.round(base * 0.75));
     let ty = y + cell + 14;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
     if (nameH) {
       ctx.font = `800 ${size}px ${o.font}`; ctx.fillStyle = ink;
-      const lines = wrap(ctx, pieces[i].name.trim().toUpperCase(), cell, 2);
+      const lines = wrap(ctx, pieces[i].name.trim().toUpperCase(), cell, L.nameLines);   // cuts only past 3 lines at the smallest size
       lines.forEach((ln, k) => ctx.fillText(ln, x + cell / 2, ty + k * size * 1.15));
       ty += lines.length * size * 1.15 + 6;
     }
     const sz = pieces[i].sizes || [];
     if (sizeH && sz.length) {
-      const s2 = Math.max(15, Math.round(size * 0.8));
+      const s2 = Math.max(15, Math.round(base * 0.8));
       ctx.font = `700 ${s2}px ${o.font}`; ctx.fillStyle = o.dark ? "rgba(255,255,255,.62)" : "rgba(10,10,10,.58)";
       ctx.fillText(wrap(ctx, sz.join("  "), cell, 1)[0] || "", x + cell / 2, ty);
     }
