@@ -222,6 +222,11 @@ const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&l
     <strong style="font-weight:700">This is a request for a quote, not a purchase order.</strong> Please review the decoration spec for each item below and reply with your pricing. We'll send a formal PO once pricing is confirmed and the client approves.
   </div>
 
+  ${data.download_all_url ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border:0.5px solid #ccc;border-radius:4px;margin-bottom:16px">
+    <div style="font-size:10px;color:#444;line-height:1.5"><strong style="font-weight:700;color:#1a1a1a">Art files</strong> · ${data.file_count} file${data.file_count === 1 ? "" : "s"}${data.total_size ? ` · ${(data.total_size / 1048576).toFixed(0)} MB` : ""}. One zip, a folder per item. Each file is also linked under its item below.</div>
+    <a href="${esc(data.download_all_url)}" style="flex-shrink:0;display:inline-block;text-decoration:none;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:#fff;background:#1a1a1a;padding:7px 14px;border-radius:4px">Download all files ↓</a>
+  </div>` : ""}
+
   ${itemBlocks}
 
   <div style="border-top:0.5px solid #ddd;padding-top:10px;margin-top:8px;font-size:9px;color:#666;line-height:1.6">
@@ -377,6 +382,14 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
       ship_to_address: shipToAddress,
       shipping_route: route,
       items: mappedItems.map((it: any) => ({ ...it, files: fileLinks(it), split_ship_to: paper.perItem.get(it.id) || null })),
+      // One zip of every item file (app/api/files/rfq). Proof versions render
+      // on demand and stay single links.
+      ...(() => {
+        const fs = mappedItems.flatMap((it: any) => filesByItem[it.id] || []);
+        if (!fs.length) return { download_all_url: null, file_count: 0, total_size: 0 };
+        const q = `items=${encodeURIComponent(mappedItems.map((it: any) => it.id).join(","))}${vTok ? `&t=${encodeURIComponent(vTok)}` : ""}`;
+        return { download_all_url: `${base}/api/files/rfq/${jobId}?${q}`, file_count: fs.length, total_size: fs.reduce((a: number, f: any) => a + (Number(f.size) || 0), 0) };
+      })(),
       branding,
     };
 
