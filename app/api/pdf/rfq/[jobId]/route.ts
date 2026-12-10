@@ -10,7 +10,8 @@ import { generatePDF } from "@/lib/pdf/browser";
 import { contentDisposition } from "@/lib/pdf/filename";
 import { getPdfBranding } from "@/lib/branding";
 import { sizeMatrixHtml } from "@/lib/size-grid";
-import { loadProductionFiles } from "@/lib/production-files";
+import { loadProductionFiles, loadProofVersions, RFQ_STAGES } from "@/lib/production-files";
+import { appBaseUrl } from "@/lib/public-url";
 import { driveImageDataUri } from "@/lib/drive-proxy";
 
 // RFQ PDF — mirrors PO layout (so the cohesive look carries when the
@@ -143,22 +144,21 @@ const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&l
       </div>` : "")}
       ${splitShipToHtml(item.split_ship_to, sortSizes, mono)}
       ${(() => {
-        // Vendors get the FILE LIST OpsHub knows about, never a Drive folder
-        // link — a folder can hold retired versions the app no longer shows
-        // (HPD-2608-042 was printed from one). Quotes don't ship art, so the
-        // list is informational: names, types and dates only.
+        // Each file is a LINK on the PDF (Jon, Dec 10 2026 - not a list in
+        // the email body): one per active item file, served through the app
+        // with the vendor's token, never a Drive folder (a folder can hold
+        // retired versions; HPD-2608-042 was printed from one).
         const files: any[] = item.files || [];
-        if (!files.length) return "";
-        const stageLbl: Record<string, string> = { print_ready: "PRINT FILE", proof: "PROOF", mockup: "MOCKUP" };
-        const fmtUp = (iso: string) => { try { return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" , timeZone: "America/Los_Angeles" }); } catch { return ""; } };
+        if (!files.length) return `<div style="font-size:9px;color:#888;margin-bottom:4px;padding:4px 8px;background:#f7f7f7;border:0.5px solid #e4e4e4;border-radius:3px">No art on file for this item yet.</div>`;
+        const stageLbl: Record<string, string> = { print_ready: "PRINT FILE", vector: "VECTOR", proof: "PROOF", mockup: "MOCKUP" };
+        const fmtSize = (n: number | null) => !n ? "" : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
         return `<div style="font-size:9px;margin-bottom:4px;padding:4px 8px;background:#f7f7f7;border:0.5px solid #e4e4e4;border-radius:3px">
-          <div style="font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#888;margin-bottom:2px">Art on file at House Party Distro</div>
-          ${files.map((f: any) => `<div style="display:flex;gap:6px;align-items:center">
-            <span style="min-width:52px;font-size:7px;font-weight:800;letter-spacing:0.08em;color:#aaa">${stageLbl[f.stage] || f.stage}</span>
-            <span style="flex:1;min-width:0;font-size:9px;color:#333;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</span>
-            <span style="font-size:8px;color:#999;font-family:${mono};white-space:nowrap">${fmtUp(f.createdAt)}</span>
+          <div style="font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#888;margin-bottom:2px">Art files · click to download</div>
+          ${files.map((f: any) => `<div style="display:flex;gap:6px;align-items:center;padding:1px 0">
+            <span style="min-width:52px;font-size:7px;font-weight:800;letter-spacing:0.08em;color:#888">${stageLbl[f.stage] || esc(f.stage)}</span>
+            <a href="${esc(f.href)}" style="flex:1;min-width:0;font-size:9px;color:#2563eb;text-decoration:underline;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</a>
+            <span style="font-size:8px;color:#999;font-family:${mono};white-space:nowrap">${fmtSize(f.size)}</span>
           </div>`).join("")}
-          <div style="font-size:7.5px;color:#999;margin-top:2px">Files are sent with the purchase order, not with this quote request.</div>
         </div>`;
       })()}
       <div style="display:flex;gap:16px;align-items:flex-start">
@@ -226,7 +226,7 @@ const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&l
 
   <div style="border-top:0.5px solid #ddd;padding-top:10px;margin-top:8px;font-size:9px;color:#666;line-height:1.6">
     <strong style="font-size:10px;font-weight:700;color:#333;display:block;margin-bottom:4px">Notes for quoting</strong>
-    Please confirm: per-unit decoration price for each item, any setup fees (screens, seps, etc.), expected lead time from blanks-in-hand to ready-to-ship, and any minimum-order considerations. If anything in the spec is unclear or if you need additional artwork or samples, reach out and we'll send through.
+    Please confirm: per-unit decoration price for each item, any setup fees (screens, seps, etc.), expected lead time from blanks-in-hand to ready-to-ship, and any minimum-order considerations. Each item's art files are linked above; click a file name to download it. If anything in the spec is unclear or if you need additional artwork or samples, reach out and we'll send through.
   </div>
 
 </div>
@@ -269,7 +269,7 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
     // vendor portal read, so a quote request can never describe art the app
     // has retired (lib/production-files).
     const itemIds = (items || []).map((it: any) => it.id);
-    const filesByItem = await loadProductionFiles(supabase, itemIds);
+    const filesByItem = await loadProductionFiles(supabase, itemIds, { stages: RFQ_STAGES });
     const mockupByItem: Record<string, string> = {};
     for (const id of Object.keys(filesByItem)) {
       const m = filesByItem[id].find(f => f.stage === "mockup");
@@ -321,11 +321,34 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
     if (mappedItems.length === 0) return NextResponse.json({ error: "No items selected for RFQ" }, { status: 404 });
 
     const vendorName = vendorFilter || mappedItems[0]?.printVendor || "Decorator";
-    const { data: decoratorRecord } = await supabase
-      .from("decorators").select("*").ilike("name", vendorName).single()
-      .then((r: any) => r, () => ({ data: null, error: null }));
+    // The RFQ email passes the SHORT CODE ("ICON"), costing may hold either;
+    // match name first, then short code (a name-only lookup missed ICON, so
+    // its token and default route never reached the RFQ).
+    const findDec = async (col: "name" | "short_code") => {
+      const { data } = await supabase.from("decorators").select("*").ilike(col, vendorName).limit(1);
+      return (data || [])[0] || null;
+    };
+    const decoratorRecord: any = (await findDec("name")) || (await findDec("short_code"));
 
     const itemLetters = mappedItems.map((it: any) => it.letter).join("");
+
+    // File links: absolute, carrying the vendor's portal token so the file
+    // routes know who is asking (lib/file-access: a vendor sees an item's
+    // files once a quote request for it is on the job's rfq_history). The
+    // proof is the version that counts (approved, else latest sent); drafts
+    // never leave the building.
+    const base = await appBaseUrl();
+    const vTok: string | null = (decoratorRecord as any)?.external_token || null;
+    const proofs = await loadProofVersions(supabase, mappedItems.map((it: any) => it.id), { token: vTok });
+    const fileLinks = (it: any) => {
+      const rows = (filesByItem[it.id] || []).map((f: any) => {
+        const t = vTok ? `&t=${encodeURIComponent(vTok)}` : "";
+        return { stage: f.stage, name: f.name, size: f.size, href: `${base}${f.downloadUrl}${t}` };
+      });
+      const pv = proofs[it.id];
+      if (pv) rows.push({ stage: "proof", name: `Proof v${pv.version}${pv.state === "approved" ? " (approved)" : ""}.pdf`, size: null, href: base + pv.downloadUrl });
+      return rows;
+    };
 
     // Ship-to logic mirrors the PO route so decorators see the same address
     // they'll later receive on the actual purchase order. For drop-ship jobs
@@ -353,7 +376,7 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
       vendor_short_code: (decoratorRecord as any)?.short_code || vendorName,
       ship_to_address: shipToAddress,
       shipping_route: route,
-      items: mappedItems.map((it: any) => ({ ...it, split_ship_to: paper.perItem.get(it.id) || null })),
+      items: mappedItems.map((it: any) => ({ ...it, files: fileLinks(it), split_ship_to: paper.perItem.get(it.id) || null })),
       branding,
     };
 

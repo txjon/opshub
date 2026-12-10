@@ -33,8 +33,9 @@ const VERDICT_TTL_MS = 60_000;
 // What a client may ever see of an item's files — mirrors what the hub already
 // lists (api/portal/client/[token]/items: mockup, proof, print_ready).
 const CLIENT_STAGES = ["mockup", "proof", "print_ready"];
-// What a vendor may see: what the PO hands them, plus their own packing slips.
-const VENDOR_STAGES = ["print_ready", "proof", "mockup", "packing_slip"];
+// What a vendor may see: what the PO or a quote request hands them (vectors
+// ride on RFQs, lib/production-files RFQ_STAGES), plus their own packing slips.
+const VENDOR_STAGES = ["print_ready", "vector", "proof", "mockup", "packing_slip"];
 
 export type Audience =
   | { kind: "staff"; userId: string }
@@ -158,12 +159,20 @@ async function allowsOwner(db: any, who: Audience, owner: Owner): Promise<{ ok: 
         .select("id").eq("item_id", owner.itemId).eq("decorator_id", who.decoratorId).limit(1);
       if ((assign || []).length) return { ok: true, reason: "assigned" };
       // …or named as this item's print vendor in the job's costing.
-      const { data: job } = await db.from("jobs").select("costing_data").eq("id", (item as any).job_id).maybeSingle();
+      const { data: job } = await db.from("jobs").select("costing_data, type_meta").eq("id", (item as any).job_id).maybeSingle();
       const cps: any[] = (job as any)?.costing_data?.costProds || [];
       const mine = cps.find(p => p.id === owner.itemId);
       const names = [who.name, who.shortCode].filter(Boolean).map(s => String(s).toLowerCase().trim());
       if (mine && names.includes(String(mine.printVendor || "").toLowerCase().trim())) {
         return { ok: true, reason: "print-vendor" };
+      }
+      // …or sent a quote request for it: the RFQ PDF links each item's files
+      // with the vendor's token (type_meta.rfq_history; empty item_ids = the
+      // whole job).
+      const rfqs: any[] = (job as any)?.type_meta?.rfq_history || [];
+      if (rfqs.some(r => names.includes(String(r?.vendor || "").toLowerCase().trim())
+        && (!Array.isArray(r?.item_ids) || !r.item_ids.length || r.item_ids.includes(owner.itemId)))) {
+        return { ok: true, reason: "rfq-vendor" };
       }
       return { ok: false, reason: "not-this-vendor" };
     }

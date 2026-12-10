@@ -48,12 +48,18 @@ function toProductionFile(f: any, token?: string | null): ProductionFile {
   };
 }
 
-const STAGE_RANK: Record<string, number> = { print_ready: 0, proof: 1, mockup: 2 };
+const STAGE_RANK: Record<string, number> = { print_ready: 0, vector: 1, proof: 2, mockup: 3 };
+
+// What a quote request hands a printer: the production files plus the item's
+// vectors (Jon, Dec 10 2026 - a printer quoting seps needs the vector art).
+// The PO and its release keep PRODUCTION_STAGES; this list is RFQ-only.
+export const RFQ_STAGES = ["print_ready", "vector", "proof", "mockup"] as const;
 
 // Active production files for a set of items, print files first, newest
 // first within a stage. Chunked + explicitly ranged: Supabase caps un-ranged
 // selects at 1000 rows and truncates silently.
-export async function loadProductionFiles(sb: any, itemIds: string[], opts?: { token?: string | null }): Promise<Record<string, ProductionFile[]>> {
+export async function loadProductionFiles(sb: any, itemIds: string[], opts?: { token?: string | null; stages?: readonly string[] }): Promise<Record<string, ProductionFile[]>> {
+  const stages = (opts?.stages || PRODUCTION_STAGES) as unknown as string[];
   const out: Record<string, ProductionFile[]> = {};
   const ids = Array.from(new Set(itemIds.filter(Boolean)));
   for (let i = 0; i < ids.length; i += 150) {
@@ -61,7 +67,7 @@ export async function loadProductionFiles(sb: any, itemIds: string[], opts?: { t
     let from = 0;
     for (;;) {
       const { data, error } = await sb.from("item_files").select(FILE_COLS)
-        .in("item_id", slice).in("stage", PRODUCTION_STAGES as unknown as string[])
+        .in("item_id", slice).in("stage", stages)
         .is("superseded_at", null).not("drive_file_id", "is", null)
         .order("created_at", { ascending: false })
         .range(from, from + 999);
@@ -72,7 +78,7 @@ export async function loadProductionFiles(sb: any, itemIds: string[], opts?: { t
     }
   }
   for (const k of Object.keys(out)) {
-    out[k].sort((a, b) => (STAGE_RANK[a.stage] - STAGE_RANK[b.stage]) || b.createdAt.localeCompare(a.createdAt));
+    out[k].sort((a, b) => ((STAGE_RANK[a.stage] ?? 9) - (STAGE_RANK[b.stage] ?? 9)) || b.createdAt.localeCompare(a.createdAt));
   }
   return out;
 }
