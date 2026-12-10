@@ -5,7 +5,8 @@ import archiver from "archiver";
 import { Readable } from "stream";
 import { createClient } from "@/lib/supabase/server";
 import { identify, isAllowed } from "@/lib/file-access";
-import { loadProductionFiles, RFQ_STAGES } from "@/lib/production-files";
+import { loadProductionFiles, loadProofVersions, RFQ_STAGES } from "@/lib/production-files";
+import { renderVersionPdf } from "@/lib/proof-versions";
 import { driveFileStream } from "@/lib/drive-proxy";
 import { safeName } from "@/lib/design-work-orders-packet";
 
@@ -38,8 +39,11 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
   const want = (req.nextUrl.searchParams.get("items") || "").split(",").map(s => s.trim()).filter(Boolean);
   const items = want.length ? all.filter(it => want.includes(it.id)) : all;
   const filesByItem = await loadProductionFiles(db, items.map(it => it.id), { stages: RFQ_STAGES });
+  // The proof that counts (approved, else latest sent; drafts never leave)
+  // renders on demand, so it rides in as a rendered PDF, not a Drive file.
+  const proofs = await loadProofVersions(db, items.map(it => it.id));
 
-  const picks: { driveId: string; name: string }[] = [];
+  const picks: ({ driveId: string; name: string } | { proofId: string; name: string })[] = [];
   const used = new Set<string>();
   const uniq = (n: string) => { let k = n, i = 2; while (used.has(k.toLowerCase())) { const dot = n.lastIndexOf("."); k = dot > n.lastIndexOf("/") ? `${n.slice(0, dot)} (${i})${n.slice(dot)}` : `${n} (${i})`; i++; } used.add(k.toLowerCase()); return k; };
   for (const it of items) {
@@ -49,6 +53,11 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
       if (!v.ok) continue;
       picks.push({ driveId: f.driveFileId, name: uniq(`${folder}/${f.name.replace(/[\\/]/g, "_")}`) });
     }
+    const pv = proofs[it.id];
+    if (pv) {
+      const v = await isAllowed(db, whos, [{ kind: "item_file", id: pv.id, itemId: it.id, stage: "proof", superseded: false }]);
+      if (v.ok) picks.push({ proofId: pv.id, name: uniq(`${folder}/Proof v${pv.version}${pv.state === "approved" ? " (approved)" : ""}.pdf`) });
+    }
   }
   if (!picks.length) return new NextResponse("No files to download", { status: 404 });
 
@@ -57,6 +66,11 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
     const missing: string[] = [];
     try {
       for (const p of picks) {
+        if ("proofId" in p) {
+          const out = await renderVersionPdf(p.proofId).catch(() => null);
+          if (out && out.ok) archive.append(out.pdf, { name: p.name }); else missing.push(p.name);
+          continue;
+        }
         // one Drive hiccup = one MISSING.txt line, not a dead zip
         const body = await driveFileStream(p.driveId).catch(() => null);
         if (!body) { missing.push(p.name); continue; }

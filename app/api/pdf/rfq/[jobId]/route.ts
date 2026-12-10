@@ -382,10 +382,9 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
       ship_to_address: shipToAddress,
       shipping_route: route,
       items: mappedItems.map((it: any) => ({ ...it, files: fileLinks(it), split_ship_to: paper.perItem.get(it.id) || null })),
-      // One zip of every item file (app/api/files/rfq). Proof versions render
-      // on demand and stay single links.
+      // One zip of every item file + its proof (app/api/files/rfq).
       ...(() => {
-        const fs = mappedItems.flatMap((it: any) => filesByItem[it.id] || []);
+        const fs = mappedItems.flatMap((it: any) => [...(filesByItem[it.id] || []), ...(proofs[it.id] ? [{ size: 0 }] : [])]);
         if (!fs.length) return { download_all_url: null, file_count: 0, total_size: 0 };
         const q = `items=${encodeURIComponent(mappedItems.map((it: any) => it.id).join(","))}${vTok ? `&t=${encodeURIComponent(vTok)}` : ""}`;
         return { download_all_url: `${base}/api/files/rfq/${jobId}?${q}`, file_count: fs.length, total_size: fs.reduce((a: number, f: any) => a + (Number(f.size) || 0), 0) };
