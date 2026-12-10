@@ -60,6 +60,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
   );
   // Create order for selected (lib/planner-order): the cards the order screen opened on
   const [ordering, setOrdering] = useState<string[] | null>(null);
+  const [orderRel, setOrderRel] = useState<string | null>(null);   // the release an order was started from
   // The door to a release (mig 217): the client's open releases and which
   // board cards each already holds.
   const [rels, setRels] = useState<ViewRelease[]>([]);   // the client's open releases: chips, Add to release, Schedule
@@ -418,12 +419,17 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
   // "we see it internally how he sees it"). Same cards and groups; HPD sees
   // drafts too, dimmed and badged DRAFT: never published, or new art
   // waiting on a publish (the client still sees the old picture).
-  const raw = new Map(items.map(i => [i.id, i]));
-  const view: ViewItem[] = items.map(it => ({
+  // ordered cards still on an open release show in its section, marked
+  // Ordered with their job (Dec 10 2026: ordering emptied 12-2026's section)
+  const relCards = new Set(rels.flatMap(r => r.cardIds));
+  const orderedInRel = ordered.filter(i => relCards.has(i.id) && i.added_in != null);
+  const raw = new Map([...items, ...orderedInRel].map(i => [i.id, i]));
+  const view: ViewItem[] = [...items, ...orderedInRel].map(it => ({
     id: it.id, name: it.name, item_no: it.item_no, images: it.images || [],
     badge: it.added_in == null || (it.images || []).some((im: any) => im.replaces) ? "draft" : badgeFor(it),
     verdict: it.client_verdict ?? null, verdictBy: it.client_verdict_by ?? null,
     note: it.client_note ?? null, noteStale: noteIsStale(it), reworked: askedAgain(it),
+    ...(it.dropped && it.order_job_id ? { ordered: true, orderNo: orderOf(it), orderHref: `/jobs/${it.order_job_id}` } : {}),
   }));
   // One card write from the view. No reload here: the view queues writes and
   // calls onSettled (load) once they're all done, so a reload never wipes an
@@ -555,7 +561,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
                   {!sheet.archived_at && <button role="menuitem" onClick={() => setFromStudio(true)} title="Every file in this client's Studio: keep it, put it on the board, or trash it" style={menuItem}>Studio clean-up</button>}
                   {goN > 0 && <button role="menuitem" onClick={() => setSelected(goodToGo.map(i => i.id))} title="Select every Final card (then download, order…)" style={menuItem}>Select Final ({goN})</button>}
                   {!sheet.archived_at && (selected.length
-                    ? <button role="menuitem" disabled={busy} onClick={() => setOrdering([...selected])} title="Name each product, pick its production files, make a new order" style={menuItem}>Create order for selected ({selected.length})</button>
+                    ? <button role="menuitem" disabled={busy} onClick={() => { setOrderRel(null); setOrdering([...selected]); }} title="Name each product, pick its production files, make a new order" style={menuItem}>Create order for selected ({selected.length})</button>
                     : <span role="menuitem" aria-disabled title="Select the cards to order first" style={{ ...menuItem, color: H.faint, cursor: "default" }}>Create order for selected (select cards first)</span>)}
                   {goLiveN > 0 && <a role="menuitem" href={`/api/studio/line-sheets/${params.id}/download?pick=approved`} download title="Every Final mockup the client has seen, full res, in one ZIP" style={menuItem}>↓ Download Final ({goLiveN})</a>}
                   {items.length > 0 && <a role="menuitem" href={`/api/studio/line-sheets/${params.id}/download?pick=all`} download title="Every mockup on the sheet, full res, in one ZIP" style={menuItem}>↓ Download all</a>}
@@ -586,6 +592,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         }}
         staff={{
         selected,
+        onOrder: sheet.archived_at ? undefined : (r, ids) => { setOrderRel(r.id); setOrdering(ids); },
         onSelect: (id, shift) => { if (!justDragged.current) toggleSel(id, shift); },
         numberOf: v => { const it = raw.get(v.id); return it ? noOf(it) : null; },
         tools,
@@ -663,10 +670,10 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
             </div>}
       </section>
 
-      {ordered.length > 0 && (
+      {ordered.length > orderedInRel.length && (
         <div style={{ borderTop: `1px solid ${H.line2}`, paddingTop: 12, marginBottom: dropped.length ? 10 : 0 }}>
-          <span style={tag(H.faint, 9)}>→ {ordered.length} ordered · </span>
-          {ordered.map((it: any) => <a key={it.id} href={`/jobs/${it.order_job_id}`} title="It lives on its order now" style={{ color: H.blue, fontSize: 11, fontFamily: H.font, textDecoration: "none", padding: "0 6px", whiteSpace: "nowrap" }}>{it.name || "untitled"} <span style={{ fontFamily: H.mono }}>{orderOf(it)}</span></a>)}
+          <span style={tag(H.faint, 9)}>→ {ordered.length - orderedInRel.length} ordered · </span>
+          {ordered.filter(i => !orderedInRel.includes(i)).map((it: any) => <a key={it.id} href={`/jobs/${it.order_job_id}`} title="It lives on its order now" style={{ color: H.blue, fontSize: 11, fontFamily: H.font, textDecoration: "none", padding: "0 6px", whiteSpace: "nowrap" }}>{it.name || "untitled"} <span style={{ fontFamily: H.mono }}>{orderOf(it)}</span></a>)}
         </div>
       )}
       {dropped.length > 0 && (
@@ -842,7 +849,7 @@ export default function LineSheetBuilder({ params }: { params: { id: string } })
         );
       })()}
 
-      {ordering && <PlannerOrderDialog sheetId={params.id} cardIds={ordering} clientName={sheet.clients?.name || "Planner"}
+      {ordering && <PlannerOrderDialog sheetId={params.id} cardIds={ordering} releaseId={orderRel} clientName={sheet.clients?.name || "Planner"}
         onClose={() => setOrdering(null)} onDone={() => { setSelected([]); load(); }} />}
 
       {publishOpen && (

@@ -38,8 +38,10 @@ export const isProductSlot = (s: SlotLike): boolean => isProductLineId(s.line_id
 // Card lane (mig 217, Nov 26 2026): a card from the client's board (the line
 // sheet) on the lineup. One card can be in several releases. It counts as
 // ready when the card is As is; a Change card reads "Art in progress".
-// Cut and buy don't take card lines yet (ordering is still the board's
-// Create order until Jon's workflow gets there).
+// A card line orders through the Planner's Create order (lib/planner-order),
+// which stamps the line's item_id (Dec 10 2026). From then on it's an ordered
+// line like any pipeline line: the cut lets it ride, later buys copy it.
+// Until then cut and buy refuse it.
 export const isCardLineId = (lineId?: string | null): boolean =>
   typeof lineId === "string" && lineId.startsWith("card:");
 export const isCardSlot = (s: SlotLike): boolean => isCardLineId(s.line_id ?? s.lineId);
@@ -53,8 +55,8 @@ export const isCardSlot = (s: SlotLike): boolean => isCardLineId(s.line_id ?? s.
 export const isOpenLineId = (lineId?: string | null): boolean =>
   typeof lineId === "string" && lineId.startsWith("open:");
 export const isOpenSlot = (s: SlotLike): boolean => isOpenLineId(s.line_id ?? s.lineId);
-// lines the board still owns: cards (they order from the board) and open spots
-export const isBoardSlot = (s: SlotLike): boolean => isCardSlot(s) || isOpenSlot(s);
+// lines the board still owns: cards not yet ordered, and open spots
+export const isBoardSlot = (s: SlotLike): boolean => (isCardSlot(s) && !(s.item_id ?? s.itemId)) || isOpenSlot(s);
 
 export const isPipelineSlot = (s: SlotLike): boolean =>
   !!(s.item_id ?? s.itemId) && !isRerunSlot(s);
@@ -159,7 +161,7 @@ export const releaseNumbersDone = (slots: (SlotLike & { qtys?: Record<string, un
 // ── Line state: one truth, two label registers ─────────────────────────
 export type LineState =
   | "rerun_ready" | "design_pending" | "design_ready" | "art_in_progress" | "card_passed" | "card_gone" | "open_spot"
-  | "on_press" | "in_transit" | "landed" | "in_store";
+  | "ordered" | "on_press" | "in_transit" | "landed" | "in_store";
 
 export const lineState = (
   slot: SlotLike,
@@ -179,6 +181,9 @@ export const lineState = (
   if (it.webstore_entered_at) return "in_store";
   if (it.received_at_hpd || it.forwarded_at) return "landed";
   if (it.pipeline_stage === "shipped") return "in_transit";
+  // on an order that hasn't gone to press yet (intake, quote, blanks):
+  // "On press" here was a promise (Dec 10 2026)
+  if (!it.pipeline_stage) return "ordered";
   return "on_press";
 };
 
@@ -198,6 +203,7 @@ export const LINE_LABELS: Record<"internal" | "client", Record<LineState, LineLa
     card_passed: { label: "Passed on the board", tone: "amber" },
     card_gone: { label: "Off the board", tone: "amber" },
     open_spot: { label: "Open spot", tone: "amber" },
+    ordered: { label: "Ordered", tone: "blue" },
     on_press: { label: "On press", tone: "blue" },
     in_transit: { label: "In transit", tone: "purple" },
     landed: { label: "Landed", tone: "green" },
@@ -211,6 +217,7 @@ export const LINE_LABELS: Record<"internal" | "client", Record<LineState, LineLa
     card_passed: { label: "You passed on this", tone: "amber" },
     card_gone: { label: "No longer on the line", tone: "amber" },
     open_spot: { label: "Open spot", tone: "amber" },
+    ordered: { label: "Ordered", tone: "blue" },
     on_press: { label: "In production", tone: "blue" },
     in_transit: { label: "On its way", tone: "blue" },
     landed: { label: "Landed", tone: "green" },
@@ -316,7 +323,7 @@ export const releaseCoverage = (slots: any[]): ReleaseCoverage => {
 //   buy_more       — buys exist but a size is short of orders
 //   waiting_vendor — bought out, not all landed: NOT a move, stays off The House
 //   mark_done      — every line landed: close it out
-//   board_order    — board cards or open spots on the lineup: they order from the board for now
+//   board_order    — cards not yet ordered, or open spots: Create order from the Planner first
 export type ClosedMove = "nudge_numbers" | "cut" | "buy_more" | "waiting_vendor" | "mark_done" | "board_order";
 export const closedReleaseMove = (slots: any[]): { move: ClosedMove; coverage: ReleaseCoverage } => {
   const coverage = releaseCoverage(slots);

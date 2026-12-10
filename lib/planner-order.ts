@@ -18,14 +18,26 @@
 //   card still uses the folder, its files stay.
 // - Any As is card can be ordered, published or not: ordering is HPD's call
 //   and the client approves the quote (Fantasy Hat was an unpublished As is).
+// - A card on a release orders AS THAT RELEASE'S LINE (Dec 10 2026, Jon: "I
+//   spec'd sizes in the planner, I spec'd prices in the release. neither
+//   carried over to the order"). The job joins the release (jobs.release_id),
+//   each item points home (items.release_slot_id) with the line's sizes
+//   (zero-quantity buy-sheet rows: the run is sized on the job) and its
+//   retail (client_retail_per_unit). The line takes the item (slot.item_id:
+//   the release now reads it as in production, and later buys copy it) and
+//   the product name (slot.format: the name sales match on). The card stays
+//   in its release section, marked Ordered (lib/line-sheets boardReleases).
 import { renameFile } from "@/lib/google-drive";
 import { removeBriefFile } from "@/lib/brief-files-server";
 import { logJobActivityServer } from "@/lib/notify-server";
 import { suggestName, cleanName, extOf, productFileNames } from "@/lib/planner-order-names";
 
 export type DraftFile = { driveId: string; thumbId: string; name: string; face: boolean };
+// the release line a card orders as: what the order takes from it
+export type DraftLine = { slotId: string; releaseId: string; release: string; sizes: string[] | null; retail: number | null };
 export type DraftCard = {
   id: string; itemNo: number | null; name: string; picture: string | null;
+  line: DraftLine | null;            // the release line it orders as, or null (a standalone product)
   blocked: string | null;            // why it can't be ordered, or null
   folderId: string | null;
   files: DraftFile[];                // the card's picture first, then the folder's working files
@@ -52,10 +64,30 @@ async function othersUsing(db: any, briefId: string, exclude: Set<string>): Prom
   return ((data || []) as any[]).filter(c => !exclude.has(c.id) && c.client_verdict !== "pass").length;
 }
 
-export async function orderDraft(db: any, sheetId: string, cardIds: string[]): Promise<DraftCard[]> {
+// Each card's line on an open release that hasn't been ordered yet. The
+// release the order was started from wins; otherwise a card on exactly one
+// open release orders as that line. On two or more, and none named, it orders
+// standalone (no guess).
+const LINE_RELEASES = ["building", "ready", "live", "closed"];
+async function releaseLines(db: any, cardIds: string[], releaseId?: string | null): Promise<Map<string, DraftLine>> {
+  const out = new Map<string, DraftLine>();
+  if (!cardIds.length) return out;
+  const { data } = await db.from("release_slots").select("id, release_id, line_sheet_item_id, sizes, retail, releases!inner(title, status)")
+    .in("line_sheet_item_id", cardIds).is("item_id", null).in("releases.status", LINE_RELEASES).range(0, 999);
+  const byCard = new Map<string, any[]>();
+  for (const s of (data || []) as any[]) byCard.set(s.line_sheet_item_id, [...(byCard.get(s.line_sheet_item_id) || []), s]);
+  byCard.forEach((list, cardId) => {
+    const s = (releaseId ? list.find(x => x.release_id === releaseId) : null) || (list.length === 1 ? list[0] : null);
+    if (s) out.set(cardId, { slotId: s.id, releaseId: s.release_id, release: s.releases?.title || "the release", sizes: Array.isArray(s.sizes) && s.sizes.length ? s.sizes : null, retail: s.retail != null ? Number(s.retail) : null });
+  });
+  return out;
+}
+
+export async function orderDraft(db: any, sheetId: string, cardIds: string[], releaseId?: string | null): Promise<DraftCard[]> {
   const ids = Array.from(new Set(cardIds.filter(Boolean)));
   if (!ids.length) return [];
   const { data: cards } = await db.from("line_sheet_items").select("*").eq("sheet_id", sheetId).in("id", ids);
+  const lines = await releaseLines(db, ids, releaseId);
   const rows = ((cards || []) as any[]).sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   const picked = new Set(rows.map(c => c.id));
   const out: DraftCard[] = [];
@@ -73,7 +105,7 @@ export async function orderDraft(db: any, sheetId: string, cardIds: string[]): P
       others = await othersUsing(db, c.brief_id, picked);
     }
     out.push({
-      id: c.id, itemNo: c.item_no ?? null, name: suggestName(c.name), picture: faces[0]?.driveId || null,
+      id: c.id, itemNo: c.item_no ?? null, name: suggestName(c.name), picture: faces[0]?.driveId || null, line: lines.get(c.id) || null,
       blocked: blockedWhy(c), folderId: c.brief_id || null, files, othersUsingFolder: others,
     });
   }
@@ -82,10 +114,10 @@ export async function orderDraft(db: any, sheetId: string, cardIds: string[]): P
 
 export type OrderResult = { jobId: string; jobNumber: string; items: number; trashed: number; warnings: string[] };
 
-export async function createPlannerOrder(db: any, sheetId: string, picks: OrderPick[]): Promise<OrderResult | { error: string; status: number }> {
+export async function createPlannerOrder(db: any, sheetId: string, picks: OrderPick[], releaseId?: string | null): Promise<OrderResult | { error: string; status: number }> {
   if (!picks.length) return { error: "Pick a card to order", status: 400 };
   for (const p of picks) if (!cleanName(p.name || "")) return { error: "Every product needs a name", status: 400 };
-  const draft = await orderDraft(db, sheetId, picks.map(p => p.id));
+  const draft = await orderDraft(db, sheetId, picks.map(p => p.id), releaseId);
   if (draft.length !== picks.length) return { error: "A card wasn't found on this board", status: 404 };
   const blocked = draft.find(d => d.blocked);
   if (blocked) return { error: blocked.blocked!, status: 409 };
@@ -104,14 +136,19 @@ export async function createPlannerOrder(db: any, sheetId: string, picks: OrderP
   const { data: last } = await db.from("jobs").select("id, job_type, payment_terms, shipping_route")
     .eq("client_id", s.client_id).order("created_at", { ascending: false }).limit(1);
   const lastJob = ((last || []) as any[])[0];
+  // every picked card a line of ONE release: the order is that release's
+  // (its title, jobs.release_id). Mixed or standalone: no release on the job;
+  // each item still points at its own line.
+  const relIds = Array.from(new Set(draft.map(d => d.line?.releaseId || "")));
+  const release = relIds.length === 1 && relIds[0] ? draft[0].line! : null;
   const { data: job, error: jErr } = await db.from("jobs").insert({
-    title: names.length === 1 ? names[0] : `${names[0]} + ${names.length - 1} more`,
+    title: release ? release.release : names.length === 1 ? names[0] : `${names[0]} + ${names.length - 1} more`,
     job_type: lastJob?.job_type || "corporate", phase: "intake",
     payment_terms: lastJob?.payment_terms || s.clients?.default_terms || null,
     shipping_route: lastJob?.shipping_route || null,
-    client_id: s.client_id, company_id: s.clients?.company_id || null, release_id: null,
+    client_id: s.client_id, company_id: s.clients?.company_id || null, release_id: release?.releaseId || null,
     job_number: "", quote_approved: false,
-    type_meta: { source: "line_sheet", line_sheet_id: s.id },
+    type_meta: { source: "line_sheet", line_sheet_id: s.id, ...(release ? { release_id: release.releaseId, release_title: release.release } : {}) },
   } as never).select("id, job_number").single();
   if (jErr || !job) return { error: jErr?.message || "Couldn't create the order", status: 500 };
   const jobId = (job as any).id as string, jobNumber = (job as any).job_number as string;
@@ -143,12 +180,18 @@ export async function createPlannerOrder(db: any, sheetId: string, picks: OrderP
     const name = names[n];
     const { data: card } = await db.from("line_sheet_items").select("item_no, images").eq("id", p.id).single();
     const no = (card as any)?.item_no != null ? `#${String((card as any).item_no).padStart(2, "0")}` : "";
+    const line = d.line;
     const { data: item, error: iErr } = await db.from("items").insert({
       job_id: jobId, company_id: s.clients?.company_id || undefined, name, status: "tbd", sort_order: sort++, pipeline_stage: null,
       notes: `From the Planner${no ? ` ${no}` : ""}`,
+      ...(line ? { release_slot_id: line.slotId, client_retail_per_unit: line.retail } : {}),
     } as never).select("id").single();
     if (iErr || !item) { warnings.push(`${name}: the item didn't save. Add it on ${jobNumber}.`); continue; }
     made++;
+    if (line) {
+      const w = await joinLine(db, (item as any).id, line, name);
+      if (w) warnings.push(`${name}: ${w}`);
+    }
 
     // rename: "<Name> - Mockup.png", "<Name> - Art.pdf", then numbered
     const files = p.files.map(driveId => d.files.find(x => x.driveId === driveId)!);
@@ -199,6 +242,22 @@ export async function createPlannerOrder(db: any, sheetId: string, picks: OrderP
     await logJobActivityServer(jobId, `Job created from ${s.clients?.name ? `${s.clients.name}'s ` : "the "}Planner: ${names.join(", ")}.${trashed ? ` ${trashed} leftover working file${trashed === 1 ? "" : "s"} trashed.` : ""}`);
   } catch {}
   return { jobId, jobNumber, items: made, trashed, warnings };
+}
+
+// An ordered item takes its release line: the line's sizes go on the item's
+// buy sheet at zero (the run is sized on the job), and the line takes the
+// item and the product name. Also the repair path for an order made before
+// this existed (scripts). Returns a warning, or null.
+export async function joinLine(db: any, itemId: string, line: DraftLine, name: string): Promise<string | null> {
+  if (line.sizes?.length) {
+    const { error } = await db.from("buy_sheet_lines").upsert(line.sizes.map(size => ({
+      item_id: itemId, size, qty_ordered: 0, qty_shipped_from_vendor: 0, qty_received_at_hpd: 0, qty_shipped_to_customer: 0,
+    })) as never, { onConflict: "item_id,size", ignoreDuplicates: true });
+    if (error) return "its sizes didn't carry over. Add them on the order.";
+  }
+  const { error } = await db.from("release_slots").update({ item_id: itemId, format: name } as never).eq("id", line.slotId);
+  if (error) return `it didn't link to ${line.release}.`;
+  return null;
 }
 
 // The job number each ordered card went on, for the board's labels and locks.

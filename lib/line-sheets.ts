@@ -165,12 +165,15 @@ export async function clientBoard(db: Db, clientId: string): Promise<{ id: strin
 export async function clientSheetView(db: Db, sheet: { id: string; current_version: number }) {
   const n = sheet.current_version;
   const [{ data: rows }, { data: v }, published] = await Promise.all([
-    db.from("line_sheet_items").select("id, name, item_no, sort, images, added_in, updated_in, dropped, client_verdict, client_verdict_by, client_note, client_note_version, client_seen_version").eq("sheet_id", sheet.id),
+    db.from("line_sheet_items").select("id, name, item_no, sort, images, added_in, updated_in, dropped, order_job_id, client_verdict, client_verdict_by, client_note, client_note_version, client_seen_version").eq("sheet_id", sheet.id),
     db.from("line_sheet_versions").select("n, note, published_at").eq("sheet_id", sheet.id).eq("n", n).maybeSingle(),
     publishedImageIds(db, sheet.id),
   ]);
+  // an ordered card is off the board, but stays in its open release's
+  // section, marked Ordered (Dec 10 2026: ordering emptied the 12-2026 section)
+  const onRelease = await orderedOnRelease(db, ((rows || []) as any[]).filter(it => it.dropped && it.order_job_id).map(it => it.id));
   const items = sortItems(((rows || []) as any[]))
-    .filter(it => !it.dropped && it.added_in != null)
+    .filter(it => (!it.dropped || onRelease.has(it.id)) && it.added_in != null)
     .map(it => ({ ...it, images: (it.images || []).map((img: SheetImage) => published.has(img.driveId) ? img
       : img.replaces && published.has(img.replaces.driveId) ? { id: img.id, driveId: img.replaces.driveId, name: img.replaces.name } : null).filter(Boolean) }))
     .filter(it => it.images.length > 0)
@@ -178,11 +181,24 @@ export async function clientSheetView(db: Db, sheet: { id: string; current_versi
       id: it.id, name: it.name, item_no: it.item_no, sort: it.sort, images: it.images,
       badge: badgeFor(it), verdict: (it.client_verdict ?? null) as Verdict | null, verdictBy: it.client_verdict_by ?? null,
       note: it.client_note ?? null, noteStale: noteIsStale(it), reworked: askedAgain(it),
+      ordered: !!(it.dropped && it.order_job_id),
     }));
   return {
     version: { n, note: (v as any)?.note || null, published_at: (v as any)?.published_at || null },
     items,
   };
+}
+
+// Of these ordered cards, the ones still on an open release: they keep
+// showing in its section. One lookup for both seats.
+export async function orderedOnRelease(db: Db, cardIds: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < cardIds.length; i += 500) {
+    const { data } = await db.from("release_slots").select("line_sheet_item_id, releases!inner(status)")
+      .in("line_sheet_item_id", cardIds.slice(i, i + 500)).in("releases.status", OPEN_RELEASE).range(0, 4999);
+    for (const r of (data || []) as any[]) out.add(r.line_sheet_item_id);
+  }
+  return out;
 }
 
 // THE PLANNER'S RELEASES (Jon, Nov 27 2026: releases are part of planning).

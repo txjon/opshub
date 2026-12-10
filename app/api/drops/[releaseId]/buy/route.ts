@@ -48,7 +48,9 @@ export async function POST(req: NextRequest, { params }: { params: { releaseId: 
     const slotById = new Map((slots || []).map((s: any) => [s.id, s]));
     // Board cards (mig 217) don't buy yet (see the cut route).
     if (buys.some(b => isOpenLineId((slotById.get(String(b.slotId || "")) as any)?.line_id))) return NextResponse.json({ error: "An open spot has nothing to buy. Fill it with a card from the board first." }, { status: 409 });
-    if (buys.some(b => isCardLineId((slotById.get(String(b.slotId || "")) as any)?.line_id))) return NextResponse.json({ error: "Board cards can't be bought from the release yet. Order them from the board (Create order)." }, { status: 409 });
+    // A card line buys once it's ordered (Planner → Create order stamps its
+    // item): the buy copies that item, art and all. Not ordered yet: order it first.
+    if (buys.some(b => { const sl: any = slotById.get(String(b.slotId || "")); return isCardLineId(sl?.line_id) && !sl?.item_id; })) return NextResponse.json({ error: "A card on this release isn't ordered yet. Create its order from the Planner's release section first." }, { status: 409 });
 
     // Validate every line BEFORE creating anything — all-or-nothing.
     for (const b of buys) {

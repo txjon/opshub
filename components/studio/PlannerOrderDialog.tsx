@@ -11,12 +11,14 @@ import FileThumb from "@/components/studio/FileThumb";
 import { productFileNames, cleanName } from "@/lib/planner-order-names";
 
 type DFile = { driveId: string; thumbId: string; name: string; face: boolean };
-type DCard = { id: string; itemNo: number | null; name: string; picture: string | null; blocked: string | null; folderId: string | null; files: DFile[]; othersUsingFolder: number };
+type DLine = { slotId: string; releaseId: string; release: string; sizes: string[] | null; retail: number | null };
+type DCard = { id: string; itemNo: number | null; name: string; picture: string | null; line: DLine | null; blocked: string | null; folderId: string | null; files: DFile[]; othersUsingFolder: number };
 const thumb = (id: string) => `/api/files/thumbnail?id=${encodeURIComponent(id)}&thumb=1&size=300`;
 const s = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
-export function PlannerOrderDialog({ sheetId, cardIds, clientName, onClose, onDone }: {
+export function PlannerOrderDialog({ sheetId, cardIds, releaseId = null, clientName, onClose, onDone }: {
   sheetId: string; cardIds: string[]; clientName: string;
+  releaseId?: string | null;   // started from a release's section: its lines win
   onClose: () => void; onDone: () => void;
 }) {
   const [cards, setCards] = useState<DCard[] | null>(null);
@@ -27,13 +29,13 @@ export function PlannerOrderDialog({ sheetId, cardIds, clientName, onClose, onDo
   const [made, setMade] = useState<{ jobId: string; jobNumber: string; trashed: number; warnings: string[] } | null>(null);
 
   useEffect(() => {
-    fetch(`/api/studio/line-sheets/${sheetId}/order?cards=${cardIds.join(",")}`).then(r => r.json()).then(j => {
+    fetch(`/api/studio/line-sheets/${sheetId}/order?cards=${cardIds.join(",")}${releaseId ? `&release=${releaseId}` : ""}`).then(r => r.json()).then(j => {
       if (j.error) { setErr(j.error); return; }
       setCards(j.cards);
       setNames(Object.fromEntries((j.cards as DCard[]).map(c => [c.id, c.name])));
       setOff({});
     }).catch(() => setErr("Couldn't load the cards"));
-  }, [sheetId, cardIds]);
+  }, [sheetId, cardIds, releaseId]);
 
   const ready = (cards || []).filter(c => !c.blocked);
   const left = (cards || []).filter(c => c.blocked);
@@ -65,7 +67,7 @@ export function PlannerOrderDialog({ sheetId, cardIds, clientName, onClose, onDo
   async function create() {
     setBusy(true); setErr("");
     try {
-      const body = { cards: ready.map(c => ({ id: c.id, name: names[c.id] || "", files: picked(c).map(f => f.driveId) })) };
+      const body = { cards: ready.map(c => ({ id: c.id, name: names[c.id] || "", files: picked(c).map(f => f.driveId) })), release: releaseId };
       const r = await fetch(`/api/studio/line-sheets/${sheetId}/order`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(x => x.json()).catch(() => ({ error: "Couldn't create the order" }));
       if (r.error) { setErr(r.error); return; }
       setMade({ jobId: r.jobId, jobNumber: r.jobNumber, trashed: r.trashed || 0, warnings: r.warnings || [] });
@@ -106,7 +108,13 @@ export function PlannerOrderDialog({ sheetId, cardIds, clientName, onClose, onDo
                   <label style={lbl}>Product name{c.itemNo != null ? ` · card #${String(c.itemNo).padStart(2, "0")}` : ""}</label>
                   <input value={names[c.id] || ""} onChange={e => setNames(n => ({ ...n, [c.id]: e.target.value }))} placeholder="e.g. Fantasy Hat"
                     style={{ ...inp, fontSize: 15, fontWeight: 700, borderColor: cleanName(names[c.id] || "") ? H.line : H.amber }} />
-                  <div style={{ fontSize: 11, color: H.faint, marginTop: 5 }}>This name carries through production and the web product. The card and its files take it too.</div>
+                  <div style={{ fontSize: 11, color: H.faint, marginTop: 5 }}>This name carries through production and the web product. The card and its files take it too{c.line ? `, and ${c.line.release} sells it under it` : ""}.</div>
+                  {c.line && (
+                    <div style={{ fontSize: 11.5, color: H.dim, marginTop: 8 }}>
+                      From {c.line.release}: <span style={{ fontFamily: H.mono, color: c.line.sizes ? H.text : H.amber }}>{c.line.sizes ? c.line.sizes.join(" ") : "no sizes yet"}</span>
+                      {" · "}<span style={{ color: c.line.retail != null ? H.text : H.amber }}>{c.line.retail != null ? `$${c.line.retail.toFixed(2)} retail` : "no retail yet"}</span>
+                    </div>
+                  )}
                   <div style={{ ...lbl, marginTop: 14 }}>Files for production · tap to leave one out</div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(104px, 1fr))", gap: 10 }}>
                     {c.files.map(f => {
@@ -138,6 +146,7 @@ export function PlannerOrderDialog({ sheetId, cardIds, clientName, onClose, onDo
           {!made && ready.length > 0 && (
             <div style={{ fontSize: 12.5, lineHeight: 1.5, marginBottom: 12 }}>
               <span>{s(ready.length, "product")} · {s(fileN, "file")} to the order.</span>
+              {(() => { const rel = Array.from(new Set(ready.map(c => c.line?.release || ""))); return rel.length === 1 && rel[0] ? <span> It goes on {rel[0]}: sizes and retail carry over.</span> : null; })()}
               {trashN > 0 && <span style={{ color: H.red }}> {s(trashN, "other working file")} {trashN === 1 ? "goes" : "go"} to Drive's trash (recoverable for 30 days).</span>}
             </div>
           )}

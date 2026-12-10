@@ -27,6 +27,9 @@ export type ViewItem = {
   verdict: "asis" | "change" | "pass" | "liked" | null; verdictBy: "client" | "hpd" | null;
   note: string | null; noteStale: boolean;
   reworked?: boolean;   // he wrote on it and new art is up since (lib/line-sheets askedAgain)
+  // on an order (Dec 10 2026): shown in its release only, answers locked.
+  // orderNo/orderHref = the job, HPD's seat only
+  ordered?: boolean; orderNo?: string | null; orderHref?: string | null;
 };
 type Settable = "asis" | "change" | "pass";
 export type SaveBody = { itemId: string; verdict?: Settable | null; note?: string | null; seen?: true };
@@ -157,6 +160,9 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       onRenameLine: (r: ViewRelease, line: ReleaseLineView, name: string) => void;
       onAck: (r: ViewRelease) => void;                         // Got it: the store matches the changes since Final
     };
+    // Create order from a release (Dec 10 2026): its As is cards not yet
+    // ordered, as that release's lines (lib/planner-order)
+    onOrder?: (r: ViewRelease, cardIds: string[]) => void;
   };
 }) {
   // local, optimistic edits over the parent's items; a fresh load replaces them
@@ -395,6 +401,14 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     );
   };
 
+  // an ordered card's answer is settled: one quiet mark instead of the buttons
+  const orderedMark = (it: ViewItem, small = false) => (
+    <div style={{ fontSize: small ? 8.5 : 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: C.blue }}>
+      {"\u2713 Ordered"}{it.orderNo && (it.orderHref
+        ? <> · <a href={it.orderHref} onClick={e => e.stopPropagation()} style={{ color: C.blue, fontFamily: C.mono, letterSpacing: 0 }}>{it.orderNo}</a></>
+        : <span style={{ fontFamily: C.mono, letterSpacing: 0 }}> · {it.orderNo}</span>)}
+    </div>
+  );
   const card = (it: ViewItem, handle?: Handle) => {
     const imgs = it.images || [];
     const open = noteFor?.id === it.id && zoom?.id !== it.id ? noteFor : null;
@@ -406,7 +420,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     return (
       <div key={it.id} className="lsx-card" data-card={it.id} style={{ background: C.panel, border: `1px solid ${sel >= 0 ? C.blue : C.line}`, outline: sel >= 0 ? `2px solid ${C.blue}` : "none", outlineOffset: -1, borderRadius: 14, overflow: "hidden", width: "100%", height: "100%", boxSizing: "border-box", display: "flex", flexDirection: "column" }}>
         <div {...(handle?.attributes || {})} {...(handle?.listeners || {})}
-          onClick={e => { if (staff) staff.onSelect(it.id, e.shiftKey); else if (imgs[0]) openZoom(it); }}
+          onClick={e => { if (staff && !it.ordered) staff.onSelect(it.id, e.shiftKey); else if (imgs[0]) openZoom(it); }}
           // HPD: a click selects, so a double-click opens it big (the two clicks cancel out)
           onDoubleClick={staff && imgs[0] ? () => openZoom(it) : undefined}
           role="button" aria-label={staff ? (sel >= 0 ? "Deselect" : "Select") : "View larger"}
@@ -435,17 +449,17 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
             <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M15 3h6v6" /><path d="M9 21H3v-6" /><path d="M21 3l-7 7" /><path d="M3 21l7-7" /></svg>
           </button>}
           {imgs.length > 2 && !tiles && <span style={{ position: "absolute", right: staff ? 40 : 8, bottom: 8, fontSize: 9, fontWeight: 800, color: "#555", background: "rgba(255,255,255,.92)", borderRadius: 5, padding: "2px 6px", zIndex: 3 }}>+{imgs.length - 2}</span>}
-          {staff && sel < 0 && staff.tools(it)}
+          {staff && sel < 0 && !it.ordered && staff.tools(it)}
         </div>
         {tiles ? (
           <div style={{ padding: "6px 7px 7px", flex: 1, display: "flex", flexDirection: "column", gap: 3 }}>
             <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase", lineHeight: 1.2, overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflowWrap: "anywhere" }}>{it.name || (it.item_no ? String(it.item_no).padStart(2, "0") : "Untitled")}</div>
-            {it.verdict && it.verdict !== "liked" && <span style={{ marginTop: "auto", fontSize: 8.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: it.verdict === "asis" ? C.green : it.verdict === "change" ? C.amber : C.faint }}>{it.verdict === "asis" ? "✓ As is" : it.verdict === "change" ? "✎ Change" : "✕ Pass"}</span>}
+            {it.ordered ? <span style={{ marginTop: "auto" }}>{orderedMark(it, true)}</span> : it.verdict && it.verdict !== "liked" && <span style={{ marginTop: "auto", fontSize: 8.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: it.verdict === "asis" ? C.green : it.verdict === "change" ? C.amber : C.faint }}>{it.verdict === "asis" ? "✓ As is" : it.verdict === "change" ? "✎ Change" : "✕ Pass"}</span>}
           </div>
         ) : (
         <div style={{ padding: "10px 12px 12px", flex: 1, display: "flex", flexDirection: "column" }}>
           <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-            {staff && !readOnly ? (
+            {staff && !readOnly && !it.ordered ? (
               // Wraps and grows; one logical line: Enter finishes, no newlines saved
               <textarea key={`${it.id}:${it.name || ""}`} rows={1} defaultValue={it.name || ""} placeholder="Name it" aria-label="Name"
                 ref={el => { if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; } }}
@@ -468,8 +482,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
           {foot}
           {/* actions pinned to the card's foot: every card in a row lines up, whatever the name or note length */}
           <div style={{ marginTop: "auto", paddingTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>
-            {verdicts(it)}
-            {relPicker(it)}
+            {it.ordered ? orderedMark(it) : <>{verdicts(it)}{relPicker(it)}</>}
           </div>
         </div>
         )}
@@ -590,8 +603,9 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
   };
   // sizes: both seats until it's live, HPD until production
   const sizesEditable = (r: ViewRelease) => !readOnly && !!lineSizes && (staff ? r.status !== "cut" && r.status !== "done" : r.status === "building" || r.status === "ready");
-  const sizeStrip = (r: ViewRelease, slotId: string | undefined, sizes: string[] | null | undefined) =>
-    slotId ? <SizeStrip sizes={sizes} small={tiles} editable={sizesEditable(r)} onSave={next => lineSizes!(r, slotId, next)} /> : null;
+  // an ordered line's sizes are on its order now: change them there
+  const sizeStrip = (r: ViewRelease, slotId: string | undefined, sizes: string[] | null | undefined, locked = false) =>
+    slotId ? <SizeStrip sizes={sizes} small={tiles} editable={!locked && sizesEditable(r)} onSave={next => lineSizes!(r, slotId, next)} /> : null;
   // where it stands, in the words the client uses (Dec 5 2026: Final is the
   // starting gun for the store, not a lock)
   const STAGE: Record<string, [string, string]> = { building: ["Not final", C.amber], ready: ["Final", C.green], live: ["Live", "#fd3aa3"], closed: ["Closed", C.faint] };
@@ -599,6 +613,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
     const st = STAGE[x.r.status];
     const ch = staff ? x.r.changes || [] : [];
     const noSizes = x.entries.filter(e => !("open" in e) && !("opts" in e) && !(("line" in e ? e.line.sizes : e.sizes) || []).length).length;
+    // what can go on an order from here: the As is cards not ordered yet
+    const toOrder = x.entries.flatMap(e => "it" in e && e.it.verdict === "asis" && !e.it.ordered ? [e.it.id] : []);
     return (
     <section key={x.id} className="lsx-sec">
       {st && <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: st[1], marginBottom: 4 }}>{st[0]}</div>}
@@ -609,6 +625,8 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
         {noSizes > 0 && x.pieces > 0 && <span style={{ color: C.amber }}> · {noSizes} without sizes</span>}
         {staff && x.pieces > 0 && <button onClick={() => setImageOf(x.r.id)} title="One picture of the release, for an email or a story"
           style={{ marginLeft: 12, background: "none", border: "none", borderBottom: `1px dotted ${C.dim}`, padding: 0, color: C.text, fontFamily: C.font, fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}>Make an image</button>}
+        {staff?.onOrder && !readOnly && toOrder.length > 0 && <button onClick={() => staff.onOrder!(x.r, toOrder)} title="Each As is card goes on one new order, with its sizes and retail from this release"
+          style={{ marginLeft: 12, background: "none", border: "none", borderBottom: `1px dotted ${C.dim}`, padding: 0, color: C.text, fontFamily: C.font, fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}>Create order ({toOrder.length})</button>}
       </div>
       {ch.length > 0 && (
         <div style={{ marginTop: 12, borderLeft: `3px solid ${C.amber}`, padding: "8px 12px", background: C.panel, borderRadius: 8, maxWidth: 640 }}>
@@ -620,7 +638,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
       )}
       <div style={grid}>
         {x.entries.map(e => "open" in e ? spotTile(x, e.open) : "line" in e ? lineTile(x, e.line) : "opts" in e ? optsTile(e)
-          : <div key={e.it.id} style={{ minWidth: 0, display: "grid", gridTemplateRows: "1fr auto" }}>{card(e.it)}{sizeStrip(x.r, e.slotId, e.sizes)}</div>)}
+          : <div key={e.it.id} style={{ minWidth: 0, display: "grid", gridTemplateRows: "1fr auto" }}>{card(e.it)}{sizeStrip(x.r, e.slotId, e.sizes, !!e.it.ordered)}</div>)}
         {!readOnly && (staff?.spots || (addLines && addToRelease?.addable.includes(x.r.id))) && (
           <button onClick={() => staff?.spots ? staff.spots.onAdd(x.r) : addLines!(x.r)} style={{ aspectRatio: "1", width: "100%", border: `2px dashed ${C.line2}`, borderRadius: tiles ? 10 : 14, background: "transparent", color: C.faint, fontFamily: C.font, fontSize: 11, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", cursor: "pointer" }}>+ Add</button>
         )}
@@ -743,7 +761,7 @@ export function LineSheetView({ items: itemsIn, stamp, head, save, onSettled, st
               {err && <div role="alert" onClick={() => setErr("")} style={{ marginBottom: 8, border: `1px solid ${C.red}`, borderRadius: 8, padding: "8px 10px", fontSize: 12.5, color: C.text, background: C.surface }}>{err}</div>}
               {optsNav(zoomed)}
               {noteFor?.id === zoomed.id ? noteBox(zoomed, noteFor) : noteText(zoomed)}
-              <div style={{ marginTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>{verdicts(zoomed)}{relPicker(zoomed)}</div>
+              <div style={{ marginTop: 10, ...(readOnly ? { pointerEvents: "none", opacity: 0.6 } : {}) }}>{zoomed.ordered ? orderedMark(zoomed) : <>{verdicts(zoomed)}{relPicker(zoomed)}</>}</div>
               <div className="lsx-hold" style={{ marginTop: 8, fontSize: 10.5, color: C.faint, textAlign: "center" }}>Hold the picture to save it to your phone</div>
             </div>
           } />

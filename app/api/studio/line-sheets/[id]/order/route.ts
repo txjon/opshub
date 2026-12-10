@@ -11,7 +11,9 @@ export const dynamic = "force-dynamic";
 // GET  ?cards=a,b → the order screen's draft: per card, a suggested product
 //                   name, its picture + folder files, and whether other cards
 //                   still use the folder.
-// POST { cards: [{ id, name, files: [driveId] }] } → a NEW intake job.
+// POST { cards: [{ id, name, files: [driveId] }], release? } → a NEW intake job.
+//   release = the release the order was started from: its lines win when a
+//   card sits on more than one (lib/planner-order releaseLines).
 const admin = () => createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
 async function guard(id: string) {
@@ -24,7 +26,7 @@ async function guard(id: string) {
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const denied = await guard(params.id); if (denied) return denied;
   const ids = (req.nextUrl.searchParams.get("cards") || "").split(",").filter(Boolean);
-  return NextResponse.json({ cards: await orderDraft(admin(), params.id, ids) });
+  return NextResponse.json({ cards: await orderDraft(admin(), params.id, ids, req.nextUrl.searchParams.get("release")) });
 }
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
@@ -33,7 +35,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const picks = (Array.isArray(b.cards) ? b.cards : []).map((c: any) => ({
     id: String(c?.id || ""), name: String(c?.name || ""), files: (Array.isArray(c?.files) ? c.files : []).map(String),
   }));
-  const r = await createPlannerOrder(admin(), params.id, picks);
+  const r = await createPlannerOrder(admin(), params.id, picks, typeof b.release === "string" ? b.release : null);
   if ("error" in r) return NextResponse.json({ error: r.error }, { status: r.status });
   return NextResponse.json({ ok: true, ...r });
 }

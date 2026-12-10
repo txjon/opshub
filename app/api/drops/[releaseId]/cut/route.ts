@@ -44,10 +44,9 @@ export async function POST(_req: NextRequest, { params }: { params: { releaseId:
     const { data: slots } = await db.from("release_slots")
       .select("*, art_briefs(id, title, state)").eq("release_id", (release as any).id).order("sort_order");
     if (!(slots || []).length) return NextResponse.json({ error: "Nothing on the lineup" }, { status: 400 });
-    // Board cards (mig 217) don't cut yet: they order from the board's Create
-    // order until that step of the workflow is designed (Jon, Nov 26).
     if ((slots || []).some((s: any) => isOpenSlot(s))) return NextResponse.json({ error: "This release has open spots. Fill them with cards from the board or remove them first." }, { status: 409 });
-    if ((slots || []).some((s: any) => isCardSlot(s))) return NextResponse.json({ error: "This release has board cards. Order those from the board (Create order) for now; the release can't cut them yet." }, { status: 409 });
+    // an ordered card line has its item (Planner → Create order): it rides like a pipeline line
+    if ((slots || []).some((s: any) => isCardSlot(s) && !s.item_id)) return NextResponse.json({ error: "This release has cards that aren't ordered yet. Create their order from the Planner's release section first." }, { status: 409 });
     // Pipeline slots are ALREADY in production on their own jobs — the cut
     // never re-creates them. It births brief lines AND catalog re-runs.
     const toCreate = (slots || []).filter((s: any) => !isPipelineSlot(s));

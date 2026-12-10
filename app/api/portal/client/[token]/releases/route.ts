@@ -42,7 +42,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
     const slotsByRelease: Record<string, any[]> = {};
     if (ids.length) {
       const { data: slots } = await db.from("release_slots")
-        .select("id, release_id, brief_id, line_id, format, retail, model, line_notes, sizes, sold_units, qtys, qtys_confirmed_at, item_id, sort_order, added_by, line_sheet_item_id, art_briefs(title, state), line_sheet_items(sheet_id, name, item_no, images, client_verdict, dropped)")
+        .select("id, release_id, brief_id, line_id, format, retail, model, line_notes, sizes, sold_units, qtys, qtys_confirmed_at, item_id, sort_order, added_by, line_sheet_item_id, art_briefs(title, state), line_sheet_items(sheet_id, name, item_no, images, client_verdict, dropped, order_job_id)")
         .in("release_id", ids)
         .order("sort_order", { ascending: true });
       // a board card's face = only art he has been shown (lib/line-sheets publishedFace)
@@ -55,7 +55,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
           id: s.id, briefId: s.brief_id, lineId: s.line_id,
           cardId: card ? s.line_sheet_item_id : null,
           cardThumb: card ? publishedFace(card.images, pubBySheet[card.sheet_id] || new Set()) : null,
-          cardVerdict: card ? (card.dropped ? "gone" : card.client_verdict || null) : null,
+          cardVerdict: card ? (card.dropped && !card.order_job_id ? "gone" : card.client_verdict || null) : null,
           addedBy: s.added_by || null,
           format: card ? (card.name || s.format) : s.format, retail: s.retail != null ? Number(s.retail) : null,
           model: s.model, notes: s.line_notes,
@@ -69,7 +69,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
           briefState: s.art_briefs?.state || null,
           // item-sourced lines are real by definition — always ready
           // (pipeline: the run exists; re-run: the design + proofs exist)
-          ideaApproved: s.item_id ? true : card ? card.client_verdict === "asis" && !card.dropped : briefApproved(s.art_briefs?.state),
+          ideaApproved: s.item_id ? true : card ? card.client_verdict === "asis" && (!card.dropped || !!card.order_job_id) : briefApproved(s.art_briefs?.state),
         });
       }
     }
@@ -83,7 +83,7 @@ export async function GET(_req: NextRequest, { params }: { params: { token: stri
       const board = await clientBoard(db, client.id);
       if (board) {
         const view = await clientSheetView(db, board);
-        for (const it of view.items) if (it.verdict !== "pass") boardCards.push({ id: it.id, name: it.name, itemNo: it.item_no, thumb: it.images[0]?.driveId || null });
+        for (const it of view.items) if (it.verdict !== "pass" && !it.ordered) boardCards.push({ id: it.id, name: it.name, itemNo: it.item_no, thumb: it.images[0]?.driveId || null });
       }
     }
     const shown = releases || [];
