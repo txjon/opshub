@@ -10,7 +10,7 @@
 //            everything our client can do")
 import { hasRun } from "@/lib/run-gate";
 import { publishedImageIds, publishedFace, verdictPatch } from "@/lib/line-sheets";
-import { isOpenLineId } from "@/lib/release-lanes";
+import { isOpenLineId, isCardLineId } from "@/lib/release-lanes";
 import { canonicalSize, sortSizes } from "@/lib/theme";
 
 type Db = any; // supabase service-role client
@@ -376,11 +376,25 @@ export async function patchSlot(
     if (format !== undefined) patch.format = String(format || "").trim().slice(0, 120) || null;
     if (retail !== undefined) patch.retail = retail === null || retail === "" ? null : Math.max(0, Math.round(Number(retail) * 100) / 100 || 0);
     if (sizes !== undefined) patch.sizes = cleanSizes(sizes);
-    const { data: was } = await db.from("release_slots").select("format, retail, sizes").eq("id", String(slotId)).eq("release_id", release.id).maybeSingle();
+    const { data: was } = await db.from("release_slots").select("format, retail, sizes, line_id, item_id").eq("id", String(slotId)).eq("release_id", release.id).maybeSingle();
     if (!was) return fail("Line not found", 404);
     const { error } = await db.from("release_slots").update(patch)
       .eq("id", String(slotId)).eq("release_id", release.id);
     if (error) return fail(error.message, 500);
+    // An ordered card line (lib/planner-order): its order follows the
+    // release's retail and any size added. A size taken off stays on the
+    // order, where its quantity may already be in.
+    const ordered = isCardLineId((was as any).line_id) && (was as any).item_id ? String((was as any).item_id) : null;
+    if (ordered && "retail" in patch) {
+      const { error: e } = await db.from("items").update({ client_retail_per_unit: patch.retail } as never).eq("id", ordered);
+      if (e) return fail(`Saved on the release, but the order's retail didn't follow: ${e.message}`, 500);
+    }
+    if (ordered && Array.isArray(patch.sizes) && patch.sizes.length) {
+      const { error: e } = await db.from("buy_sheet_lines").upsert(patch.sizes.map((size: string) => ({
+        item_id: ordered, size, qty_ordered: 0, qty_shipped_from_vendor: 0, qty_received_at_hpd: 0, qty_shipped_to_customer: 0,
+      })) as never, { onConflict: "item_id,size", ignoreDuplicates: true });
+      if (e) return fail(`Saved on the release, but the order's sizes didn't follow: ${e.message}`, 500);
+    }
     if (isFinal(release)) {
       const w = was as any, now = await lineName(db, String(slotId));
       if ("format" in patch && (patch.format || null) !== (w.format || null)) await logChange(db, release, actor, String(slotId), now, `renamed from ${w.format || "no name"}`);

@@ -60,8 +60,11 @@ export async function POST(req: NextRequest, { params }: { params: { token: stri
   if (!ctx) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const { sheet } = ctx as any;
   const b = await req.json().catch(() => ({} as any));
-  const { data: item } = await db.from("line_sheet_items").select("id, dropped, added_in, updated_in, client_verdict, client_note, client_note_version").eq("id", b.itemId || "").eq("sheet_id", sheet.id).maybeSingle();
-  if (!item || (item as any).dropped || (item as any).added_in == null) return NextResponse.json({ error: "Not on the sheet" }, { status: 404 });
+  const { data: item } = await db.from("line_sheet_items").select("id, dropped, order_job_id, added_in, updated_in, client_verdict, client_note, client_note_version").eq("id", b.itemId || "").eq("sheet_id", sheet.id).maybeSingle();
+  // an ordered card still shows in its release (Dec 10 2026): looking at it
+  // retires its badge; its answer and note are settled
+  const lookOnly = b.seen === true && b.verdict === undefined && b.note === undefined;
+  if (!item || ((item as any).dropped && !(lookOnly && (item as any).order_job_id)) || (item as any).added_in == null) return NextResponse.json({ error: "Not on the sheet" }, { status: 404 });
   // staff previewing the client's link: actions still save (they're testing
   // or acting for the client), but a look alone never retires a badge
   let staff = false;
