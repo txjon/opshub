@@ -3025,13 +3025,19 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                   <div>
                     {!Object.keys(printers).length ? (
                       <div style={{ fontSize: 13, color: T.faint, padding: "20px 0" }}>Loading decorator pricing…</div>
-                    ) : !r ? (
-                      <div style={{ fontSize: 13, color: T.faint, padding: "20px 0" }}>No quantities yet — set them in Build.</div>
                     ) : (
                       <>
                         {tip(<><b style={{ color: T.text }}>Sell/unit is the number the client is billed</b> — auto-calculated from costs + margin, or type an override. Decoration below drives the cost: vendor, print locations and colors, share groups (same art shared across items combines quantities for better rates and one set of screens). Blank cost by size holds 2XL/3XL upcharges. Everything saves as you go.</>)}
                         {/* ITEM ECONOMICS — one band: the sell/unit IS the override input
-                            (auto value shown as placeholder), then the item P&L tiles. */}
+                            (auto value shown as placeholder), then the item P&L tiles.
+                            No quantities yet (pre-orders spec'd before the count):
+                            the money waits, but print info + blank costs below are
+                            editable now and price in the moment qtys land. */}
+                        {!r ? (
+                          <div style={{ fontSize: 12.5, color: T.muted, padding: "10px 12px", borderRadius: 10, border: `1px solid ${T.border}`, background: T.surface }}>
+                            <b style={{ color: T.text }}>No quantities yet.</b> Set up the print and blank costs now; sell and margin fill in once quantities are entered in Build.
+                          </div>
+                        ) : (
                         <div style={{ display: "flex", alignItems: "stretch", gap: 0, flexWrap: "wrap", borderRadius: 10, border: `1px solid ${T.border}`, background: T.surface, overflow: "hidden" }}>
                           <label style={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: 4, padding: "12px 16px", borderRight: `1px solid ${T.border}`, minWidth: 190, background: overridden ? `${T.amber}10` : T.card }}>
                             <span style={wlbl}>Sell / unit <span style={{ color: overridden ? T.amber : T.muted, fontWeight: 600, textTransform: "none", letterSpacing: 0 }}>{overridden ? "· override" : "· auto"}</span></span>
@@ -3060,6 +3066,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                             ))}
                           </div>
                         </div>
+                        )}
 
                         {/* decoration engine — DecorationPanel fed the full assembled array so
                             share groups (A–J / T1–T10) + qty tiers compute across items. */}
