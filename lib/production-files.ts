@@ -50,11 +50,6 @@ function toProductionFile(f: any, token?: string | null): ProductionFile {
 
 const STAGE_RANK: Record<string, number> = { print_ready: 0, vector: 1, proof: 2, mockup: 3 };
 
-// What a quote request hands a printer: the production files plus the item's
-// vectors (Jon, Dec 10 2026 - a printer quoting seps needs the vector art).
-// The PO and its release keep PRODUCTION_STAGES; this list is RFQ-only.
-export const RFQ_STAGES = ["print_ready", "vector", "proof", "mockup"] as const;
-
 // Active production files for a set of items, print files first, newest
 // first within a stage. Chunked + explicitly ranged: Supabase caps un-ranged
 // selects at 1000 rows and truncates silently.

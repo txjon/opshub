@@ -19,7 +19,7 @@ import { StatusPill, vendorStageFor, rollupOrderStatus } from "../../_shared/Sta
 // deep links work even when the order lives in the completed bucket.
 
 type DecoLine = { label: string; qty: number; rate: number; total: number };
-type ProdFile = { id: string; name: string; stage: "print_ready" | "proof" | "mockup"; mimeType: string | null; size: number | null; createdAt: string; viewUrl: string; downloadUrl: string; thumbUrl: string };
+type ProdFile = { id: string; name: string; stage: "print_ready" | "vector" | "proof" | "mockup"; mimeType: string | null; size: number | null; createdAt: string; viewUrl: string; downloadUrl: string; thumbUrl: string };
 type OrderItem = {
   id: string; name: string; letter: string; garmentType: string; blankVendor: string;
   blankSku: string; pipelineStage: string;
@@ -470,7 +470,7 @@ export default function VendorOrderPage({ params }: { params: { token: string; j
 // the PO listed that has since been replaced is named so they don't use a
 // stale download. Never a folder link — a folder can hold files the app has
 // retired (HPD-2608-042 printed from one).
-const STAGE_LABEL: Record<ProdFile["stage"], string> = { print_ready: "Print file", proof: "Proof", mockup: "Mockup" };
+const STAGE_LABEL: Record<ProdFile["stage"], string> = { print_ready: "Print file", vector: "Vector", proof: "Proof", mockup: "Mockup" };
 function fmtSize(n: number | null): string {
   if (!n) return "";
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;

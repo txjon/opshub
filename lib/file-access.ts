@@ -34,7 +34,7 @@ const VERDICT_TTL_MS = 60_000;
 // lists (api/portal/client/[token]/items: mockup, proof, print_ready).
 const CLIENT_STAGES = ["mockup", "proof", "print_ready"];
 // What a vendor may see: what the PO or a quote request hands them (vectors
-// ride on RFQs, lib/production-files RFQ_STAGES), plus their own packing slips.
+// included, lib/po-release PRODUCTION_STAGES), plus their own packing slips.
 const VENDOR_STAGES = ["print_ready", "vector", "proof", "mockup", "packing_slip"];
 
 export type Audience =

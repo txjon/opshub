@@ -5,7 +5,7 @@ import archiver from "archiver";
 import { Readable } from "stream";
 import { createClient } from "@/lib/supabase/server";
 import { identify, isAllowed } from "@/lib/file-access";
-import { loadProductionFiles, loadProofVersions, RFQ_STAGES } from "@/lib/production-files";
+import { loadProductionFiles, loadProofVersions } from "@/lib/production-files";
 import { renderVersionPdf } from "@/lib/proof-versions";
 import { driveFileStream } from "@/lib/drive-proxy";
 import { safeName } from "@/lib/design-work-orders-packet";
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
   const letter = new Map(all.map((it, i) => [it.id, String.fromCharCode(65 + i)]));
   const want = (req.nextUrl.searchParams.get("items") || "").split(",").map(s => s.trim()).filter(Boolean);
   const items = want.length ? all.filter(it => want.includes(it.id)) : all;
-  const filesByItem = await loadProductionFiles(db, items.map(it => it.id), { stages: RFQ_STAGES });
+  const filesByItem = await loadProductionFiles(db, items.map(it => it.id));
   // The proof that counts (approved, else latest sent; drafts never leave)
   // renders on demand, so it rides in as a rendered PDF, not a Drive file.
   const proofs = await loadProofVersions(db, items.map(it => it.id));

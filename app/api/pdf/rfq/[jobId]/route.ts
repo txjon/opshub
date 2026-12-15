@@ -10,7 +10,7 @@ import { generatePDF } from "@/lib/pdf/browser";
 import { contentDisposition } from "@/lib/pdf/filename";
 import { getPdfBranding } from "@/lib/branding";
 import { sizeMatrixHtml } from "@/lib/size-grid";
-import { loadProductionFiles, loadProofVersions, RFQ_STAGES } from "@/lib/production-files";
+import { loadProductionFiles, loadProofVersions } from "@/lib/production-files";
 import { appBaseUrl } from "@/lib/public-url";
 import { driveImageDataUri } from "@/lib/drive-proxy";
 
@@ -274,7 +274,7 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
     // vendor portal read, so a quote request can never describe art the app
     // has retired (lib/production-files).
     const itemIds = (items || []).map((it: any) => it.id);
-    const filesByItem = await loadProductionFiles(supabase, itemIds, { stages: RFQ_STAGES });
+    const filesByItem = await loadProductionFiles(supabase, itemIds);
     const mockupByItem: Record<string, string> = {};
     for (const id of Object.keys(filesByItem)) {
       const m = filesByItem[id].find(f => f.stage === "mockup");

@@ -226,7 +226,7 @@ export async function POST(req: NextRequest) {
     }
 
     // RFQ art: each item's files are LINKED ON THE RFQ PDF (per-file, the
-    // vendor's token; lib/production-files RFQ_STAGES), not attached or listed
+    // vendor's token; lib/po-release PRODUCTION_STAGES), not attached or listed
     // in the email body (Jon, Dec 10 2026). Access rides on rfq_history below.
 
     // BCC the production inbox on every PO send so each outgoing PO

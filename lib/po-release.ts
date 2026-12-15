@@ -3,11 +3,17 @@
 // browser; lib/production-files itself pulls the Drive client). Server code
 // imports from lib/production-files, which re-exports everything here.
 
-export const PRODUCTION_STAGES = ["print_ready", "proof", "mockup"] as const;
+// Vectors ride with production (Jon, Dec 14 2026): tag art and print-file
+// backups live there, and the printer needs them on the PO and in the portal.
+export const PRODUCTION_STAGES = ["print_ready", "vector", "proof", "mockup"] as const;
 export type ProductionStage = typeof PRODUCTION_STAGES[number];
+// What a release covered before vectors joined. A release frozen then has no
+// vector files, so drift must not read every vector as "added after the PO".
+const LEGACY_RELEASE_STAGES: readonly string[] = ["print_ready", "proof", "mockup"];
 
 export const STAGE_LABEL: Record<ProductionStage, string> = {
   print_ready: "Print file",
+  vector: "Vector",
   proof: "Proof",
   mockup: "Mockup",
 };
@@ -39,7 +45,7 @@ export type ProductionFile = {
 // type_meta.po_releases[vendor] = the exact files the printer was handed.
 
 export type PoReleaseFile = { item_file_id: string; item_id: string; drive_file_id: string; file_name: string; stage: ProductionStage };
-export type PoRelease = { version: number; sent_at: string; files: PoReleaseFile[] };
+export type PoRelease = { version: number; sent_at: string; files: PoReleaseFile[]; stages?: string[] };
 
 export function releaseFor(typeMeta: any, vendor: string | null | undefined): PoRelease | null {
   if (!vendor) return null;
@@ -53,7 +59,7 @@ export function buildRelease(prev: PoRelease | null, filesByItem: Record<string,
   for (const id of itemIds) for (const f of (filesByItem[id] || [])) {
     files.push({ item_file_id: f.id, item_id: f.itemId, drive_file_id: f.driveFileId, file_name: f.name, stage: f.stage });
   }
-  return { version: (prev?.version || 0) + 1, sent_at: new Date().toISOString(), files };
+  return { version: (prev?.version || 0) + 1, sent_at: new Date().toISOString(), files, stages: [...PRODUCTION_STAGES] };
 }
 
 // Per-item drift between what's live now and what the release froze.
@@ -65,7 +71,8 @@ export function buildRelease(prev: PoRelease | null, filesByItem: Record<string,
 export type ItemDrift = { added: ProductionFile[]; removed: PoReleaseFile[]; afterPo: ProductionFile[]; changed: boolean };
 
 export function itemDrift(itemId: string, live: ProductionFile[], release: PoRelease | null, poSentDate?: string | null): ItemDrift {
-  const liveList = live || [];
+  const covered = release?.stages || LEGACY_RELEASE_STAGES;
+  const liveList = (live || []).filter(f => covered.includes(f.stage));
   if (release) {
     const sent = new Set(release.files.filter(f => f.item_id === itemId).map(f => f.item_file_id));
     const liveIds = new Set(liveList.map(f => f.id));

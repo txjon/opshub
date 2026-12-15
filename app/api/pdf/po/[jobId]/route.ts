@@ -359,7 +359,7 @@ const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&l
         const prints = files.filter((f: any) => f.stage === "print_ready");
         const others = files.filter((f: any) => f.stage !== "print_ready");
         const fmtUp = (iso: string) => { if (!iso) return ""; try { return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" , timeZone: "America/Los_Angeles" }); } catch { return ""; } };
-        const stageLbl: Record<string, string> = { print_ready: "PRINT FILE", proof: "PROOF", mockup: "MOCKUP" };
+        const stageLbl: Record<string, string> = { print_ready: "PRINT FILE", vector: "VECTOR", proof: "PROOF", mockup: "MOCKUP" };
         const row = (f: any, strong: boolean) => `<div style="display:flex;align-items:center;gap:6px;padding:2px 0;border-bottom:0.5px solid #ececec">
             <span style="display:inline-block;min-width:52px;font-size:7px;font-weight:800;letter-spacing:0.08em;color:${strong ? "#1a1a1a" : "#aaa"}">${stageLbl[f.stage] || f.stage}</span>
             <span style="flex:1;min-width:0;font-size:9px;font-weight:${strong ? 700 : 500};color:#222;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</span>
