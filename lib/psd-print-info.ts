@@ -12,7 +12,10 @@
 //     bit depth, then the SAME extractor the browser uses builds the info
 //     (lib/mockup-client extractPrintInfoFromPsd with pluggable pixel access).
 
-import { readPsd } from "ag-psd";
+// ONE module instance for everything: "ag-psd" resolves to dist-es (ESM)
+// under the Next bundler while "ag-psd/dist/psdReader" is the CJS copy, so
+// admitting CMYK on one and reading with the other did nothing (worked in a
+// tsx test, 422'd in the app). Read through psdReader's own readPsd.
 import * as psdReader from "ag-psd/dist/psdReader";
 import { extractPrintInfoFromPsd } from "@/lib/mockup-client";
 import { getAccessToken } from "@/lib/drive-auth";
@@ -112,7 +115,8 @@ function sampleRaw(layer: any, mode: number, bits: number, large: boolean): stri
 /** The proof's per-location print info for a Drive PSD (any mode / depth). */
 export async function psdPrintInfo(driveFileId: string, opts: { keepHiddenLocations?: boolean } = {}) {
   const head = await psdHead(driveFileId);
-  const psd: any = readPsd(head, { skipCompositeImageData: true, skipThumbnail: true, useRawData: true } as any);
+  const R: any = psdReader;
+  const psd: any = R.readPsd(R.createReader(head.buffer, head.byteOffset, head.byteLength), { skipCompositeImageData: true, skipThumbnail: true, useRawData: true });
   const mode = psd.colorMode ?? MODE_RGB, bits = psd.bitsPerChannel || 8;
   const large = head.byteLength > 4 && new DataView(head.buffer, head.byteOffset).getUint16(4) === 2;
   if (![MODE_GRAY, MODE_RGB, MODE_CMYK].includes(mode)) throw new Error(`Unsupported PSD color mode (${mode})`);
