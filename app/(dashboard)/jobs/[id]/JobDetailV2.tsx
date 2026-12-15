@@ -3430,8 +3430,12 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                               <button title={`Download ${f.file_name}`}
                                 onClick={e => { e.preventDefault(); e.stopPropagation(); window.location.href = `/api/files/thumbnail?id=${f.drive_file_id}&dl=1`; }}
                                 style={{ position: "absolute", top: 4, left: 4, zIndex: 1, width: 20, height: 20, borderRadius: 999, border: "none", background: "rgba(10,10,10,0.6)", color: "#fff", fontSize: 11, lineHeight: "20px", textAlign: "center", padding: 0, cursor: "pointer" }}>⬇</button>
-                              <div style={{ aspectRatio: "1 / 1", background: "#fff", borderRadius: 8, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", border: `1px solid ${T.border}` }}>
-                                <img src={thumbSrc(f.drive_file_id)} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                              <div style={{ aspectRatio: "1 / 1", background: "#fff", borderRadius: 8, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", border: `1px solid ${T.border}`, position: "relative" }}>
+                                {/* No preview anywhere (Drive none, no embedded one): the
+                                    file type shows through instead of a broken image. */}
+                                <span style={{ position: "absolute", fontFamily: mono, fontSize: 13, fontWeight: 800, color: "#9a9a9a", textTransform: "uppercase" }}>{(/\.([a-z0-9]{2,5})$/i.exec(f.file_name || "")?.[1]) || "file"}</span>
+                                <img src={thumbSrc(f.drive_file_id)} alt="" loading="lazy" onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = "hidden"; }}
+                                  style={{ position: "relative", width: "100%", height: "100%", objectFit: "contain", background: "#fff" }} />
                               </div>
                               <div style={{ fontSize: 10, color: T.muted, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.file_name}</div>
                             </a>

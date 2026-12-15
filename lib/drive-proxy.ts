@@ -56,6 +56,32 @@ async function whiteBackedThumb(fileId: string, token: string, size: number, kno
 // Returns a Response streaming the requested Drive file. Callers own auth /
 // authorization BEFORE calling this — it always serves whatever fileId it's
 // given via the service account.
+// Photoshop's embedded preview: image resource 1036 (format 1 = JPEG, after a
+// 28-byte header). Lives in the image-resources block near the start of the
+// file, so only a ranged head read is needed. Null when absent.
+async function psdEmbeddedThumb(fileId: string, token: string): Promise<Buffer | null> {
+  const range = async (to: number) => {
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, { headers: { Authorization: `Bearer ${token}`, Range: `bytes=0-${to}` } });
+    return r.ok || r.status === 206 ? Buffer.from(await r.arrayBuffer()) : null;
+  };
+  let b = await range(1024 * 1024 - 1);
+  if (!b || b.length < 34 || b.toString("latin1", 0, 4) !== "8BPS") return null;
+  let p = 26;
+  p += 4 + b.readUInt32BE(p);                       // color mode data
+  const irLen = b.readUInt32BE(p); p += 4;
+  const end = p + irLen;
+  if (end > b.length) { b = await range(Math.min(end, 32 * 1024 * 1024)); if (!b || end > b.length) return null; }
+  while (p + 12 <= end) {
+    if (b.toString("latin1", p, p + 4) !== "8BIM") return null;
+    const id = b.readUInt16BE(p + 4); p += 6;
+    const nl = b[p]; p += 1 + nl; if ((nl + 1) % 2) p++;  // pascal name, padded even
+    const len = b.readUInt32BE(p); p += 4;
+    if (id === 1036 && len > 28 && b.readUInt32BE(p) === 1) return b.subarray(p + 28, p + len);
+    p += len + (len % 2);
+  }
+  return null;
+}
+
 export async function proxyDriveFile(fileId: string, opts: DriveProxyOpts = {}): Promise<Response> {
   const useThumbnail = !!opts.thumb;
   const forceDownload = !!opts.download;
@@ -102,6 +128,14 @@ export async function proxyDriveFile(fileId: string, opts: DriveProxyOpts = {}):
     }
     // Fall through to the full file only when it's renderable — never hand a
     // browser a 78MB PSD because its thumbnail fetch hiccupped.
+  }
+  // Drive has no thumbnail for many layered PSDs (it often never makes one).
+  // Photoshop embeds its own JPEG preview (image resource 1036) in the file
+  // head, so read that with a ranged fetch instead of showing a broken tile
+  // (Echelon Screamer, Dec 14 2026).
+  if ((useThumbnail || mustUseThumbnail) && !forceDownload && /photoshop|\bpsd\b/i.test(mimeType + " " + fileName.split(".").pop())) {
+    const jpg = await psdEmbeddedThumb(fileId, token).catch(() => null);
+    if (jpg) return new Response(new Uint8Array(jpg), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" } });
   }
   // A THUMBNAIL was asked for and Drive has none (layered PSD, huge TIFF): say
   // so, small. Serving the raw file here blew Vercel's 4.5MB response cap and
