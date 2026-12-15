@@ -480,6 +480,14 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
     } catch (e) { failed("Approval not saved", e); }
   };
 
+  // An item with a PROOF VERSION is owned by the version system: its PDF is
+  // rendered from the version on demand (approved ones keep their own
+  // pdf_drive_file_id), so the legacy "bake a proof file to Drive" never
+  // applies. Baking one anyway registered a pending proof file and the server
+  // reset artwork approval: FOG's 12-2026 pre-order showed "3 proof PDFs not in
+  // Drive" and Bake / the PO send would have un-approved 3 approved proofs
+  // (Dec 14 2026).
+  const onVersions = (it: any) => !!proofByItem[it.id];
   const bakeProofPdfs = (ids: string[]) => new Promise<void>(resolve => {
     if (!ids.length) return resolve();
     bakeRemainRef.current = new Set(ids);
@@ -1117,7 +1125,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
       // Bake stale/never-baked proof PDFs into Drive BEFORE the send — the
       // vendor folder + portal + client hub all read that file.
       // An approved proof is frozen — never re-baked (lib/proof-gate).
-      const needBake = items.filter((it: any) => needsProof(it) && !carriedApproved(it) && (!hasApprovedProof(filesByItem[it.id]) || it.proof_spec?.specDirty) && it.proof_spec && ((it.proof_spec.bakedRendererVersion == null) || it.proof_spec.bakedRendererVersion < PROOF_RENDERER_VERSION || it.proof_spec.specDirty)).map((x: any) => x.id);
+      const needBake = items.filter((it: any) => !onVersions(it) && needsProof(it) && !carriedApproved(it) && (!hasApprovedProof(filesByItem[it.id]) || it.proof_spec?.specDirty) && it.proof_spec && ((it.proof_spec.bakedRendererVersion == null) || it.proof_spec.bakedRendererVersion < PROOF_RENDERER_VERSION || it.proof_spec.specDirty)).map((x: any) => x.id);
       if (needBake.length) await bakeProofPdfs(needBake);
       await sendQuoteAndProofs(job, { to, cc, includeProofs: hasReady, proofsOnly: !!job.quote_approved });
       // The client approves the PACKAGE, so every proof in it was just sent —
@@ -1587,7 +1595,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
       // Same send-time bake as the quote path (90s valve inside bakeProofPdfs);
       // was the deferred "decorator PDF bake" on the proof-flow punch list.
       const vendorItems = vendorGroups[poVendor] || [];
-      const poNeedBake = vendorItems.filter((it: any) => needsProof(it) && (!hasApprovedProof(filesByItem[it.id]) || it.proof_spec?.specDirty) && it.proof_spec && ((it.proof_spec.bakedRendererVersion == null) || it.proof_spec.bakedRendererVersion < PROOF_RENDERER_VERSION || it.proof_spec.specDirty)).map((x: any) => x.id);
+      const poNeedBake = vendorItems.filter((it: any) => !onVersions(it) && needsProof(it) && (!hasApprovedProof(filesByItem[it.id]) || it.proof_spec?.specDirty) && it.proof_spec && ((it.proof_spec.bakedRendererVersion == null) || it.proof_spec.bakedRendererVersion < PROOF_RENDERER_VERSION || it.proof_spec.specDirty)).map((x: any) => x.id);
       if (poNeedBake.length) await bakeProofPdfs(poNeedBake);
       const supabase = createClient();
       const [to, ...cc] = emails;
@@ -2292,7 +2300,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
               WITHOUT sending anything. */}
           {(() => {
             // Sent-or-approved proofs only; a legacy/carried spec with a PDF on file is fine (lib/proof-gate).
-            const needBake = items.filter((it: any) => proofPdfMissing(it, (filesByItem[it.id] || []).some((f: any) => f.stage === "proof" && !f.superseded_at), PROOF_RENDERER_VERSION, hasApprovedProof(filesByItem[it.id])));
+            const needBake = items.filter((it: any) => !onVersions(it) && proofPdfMissing(it, (filesByItem[it.id] || []).some((f: any) => f.stage === "proof" && !f.superseded_at), PROOF_RENDERER_VERSION, hasApprovedProof(filesByItem[it.id])));
             if (!needBake.length || bakeIds) return null;
             return (
               <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", border: `1px solid ${T.border}`, background: T.surface, borderRadius: 10, padding: "9px 13px", marginBottom: 12 }}>

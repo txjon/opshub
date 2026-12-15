@@ -124,7 +124,13 @@ export async function POST(req: NextRequest) {
 
     // A genuine revision of an approved proof reopens the gate (no-op if not
     // approved). preserveApproval = unchanged re-bake → deliberately keep it.
-    if (stage === "proof" && !preserveApproval) await reopenProofApproval(supabase, itemId);
+    // ...unless the item is on PROOF VERSIONS: approval lives on the version
+    // (lib/proof-versions), and a stray legacy proof-file upload must never
+    // un-approve what the client signed (Dec 14 2026).
+    if (stage === "proof" && !preserveApproval) {
+      const { data: v } = await supabase.from("proof_versions").select("id").eq("item_id", itemId).is("superseded_at", null).limit(1);
+      if (!(v || []).length) await reopenProofApproval(supabase, itemId);
+    }
 
     return NextResponse.json({ success: true, file: data });
   } catch (e: any) {
