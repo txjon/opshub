@@ -33,27 +33,6 @@ export function proofCounts(items: any[], ps?: Record<string, ProofPs>): { appro
 export const allProofsSatisfied = (items: any[], ps?: Record<string, ProofPs>): boolean =>
   (items || []).length > 0 && (items || []).every(it => proofSatisfied(it, ps?.[it.id]));
 
-// Bake nudge ("N proof PDFs not in Drive"): only proofs the client has SEEN
-// (sent) or that are SIGNED OFF need a PDF in Drive. Drafts bake at Send —
-// nudging them asks for the thing the send flow deliberately stopped doing.
-// A never-stamped spec (legacy / carried in on a reorder) with a proof PDF
-// already on file is fine; a stamped-but-outdated version still re-bakes so
-// renderer bumps keep working.
-export function proofPdfMissing(it: any, hasProofFile: boolean, rendererVersion: number, hasApprovedProofFile = false): boolean {
-  if (!it?.proof_spec || !needsProof(it)) return false;
-  // An approved proof is FROZEN — a renderer bump must never rebuild it (Sep
-  // 2026: 21 approved proofs had been silently replaced, keeping the original
-  // approval date). But frozen only applies while the art still MATCHES: once
-  // the spec has drifted, the item must bake again (as a new, unapproved
-  // version) or the vendor would print art nobody can see in OpsHub.
-  if (hasApprovedProofFile && !it.proof_spec?.specDirty) return false;
-  const engaged = !!it.proof_sent_at || it.artwork_status === "approved";
-  if (!engaged) return false;
-  const v = it.proof_spec.bakedRendererVersion;
-  if (v == null) return !hasProofFile;
-  return v < rendererVersion;
-}
-
 /** Does this item have an approved proof on file? Then it is frozen. */
 export const hasApprovedProof = (files: any[] | undefined): boolean =>
   (files || []).some(f => f.stage === "proof" && !f.superseded_at && f.approval === "approved");

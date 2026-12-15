@@ -56,7 +56,7 @@ import { similarClients } from "@/lib/client-match";
 import { calculatePriority, todayStr } from "@/lib/dates";
 import { PRODUCTION_STAGES, releaseFor, itemDrift } from "@/lib/po-release";
 import { SHIP_METHODS } from "@/lib/ship-methods";
-import { proofCounts, needsProof, proofPdfMissing, carriedApproved, carriedFrom, hasApprovedProof } from "@/lib/proof-gate";
+import { proofCounts, needsProof, carriedApproved, carriedFrom, hasApprovedProof } from "@/lib/proof-gate";
 import { suggestPoField, poSuggestionsFor, type PoFieldKey } from "@/lib/po-suggest";
 import { findCostProd, findCostProdIndex } from "@/lib/cost-prod-match";
 
@@ -443,7 +443,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
       if (!bakeResolveRef.current) return;
       const left = bakeRemainRef.current.size;
       console.warn(`[JobV2] proof bake stalled — continuing send without ${left} PDF(s)`);
-      try { logJobActivity(job.id, `⚠ ${left} proof PDF${left === 1 ? "" : "s"} failed to bake during send — Drive links may be missing them; use "Bake to Drive" on Approvals & Billing`); } catch {}
+      try { logJobActivity(job.id, `⚠ ${left} proof PDF${left === 1 ? "" : "s"} failed to bake during send — Drive links may be missing them; sending again re-bakes the missing ones`); } catch {}
       const r = bakeResolveRef.current; bakeResolveRef.current = null; setBakeIds(null); r();
     }, 60000);
   };
@@ -518,7 +518,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
   }, [bakeIds]);
   const confirmLeave = () => {
     const left = bakeRemainRef.current.size;
-    try { logJobActivity(job.id, `⚠ Left the page with ${left} proof PDF${left === 1 ? "" : "s"} still baking — Drive is missing them; finish with "Bake to Drive" on Approvals & Billing`); } catch {}
+    try { logJobActivity(job.id, `⚠ Left the page with ${left} proof PDF${left === 1 ? "" : "s"} still baking — Drive is missing them; the next send re-bakes them`); } catch {}
     const href = leaveTarget; setLeaveTarget(null);
     if (href) window.location.assign(href);
   };
@@ -2295,20 +2295,6 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
               </div>
             );
           })()}
-          {/* missing proof PDFs — proofs built but never baked to Drive
-              (classic-era sends never baked). Runs the send-time bake pass
-              WITHOUT sending anything. */}
-          {(() => {
-            // Sent-or-approved proofs only; a legacy/carried spec with a PDF on file is fine (lib/proof-gate).
-            const needBake = items.filter((it: any) => !onVersions(it) && proofPdfMissing(it, (filesByItem[it.id] || []).some((f: any) => f.stage === "proof" && !f.superseded_at), PROOF_RENDERER_VERSION, hasApprovedProof(filesByItem[it.id])));
-            if (!needBake.length || bakeIds) return null;
-            return (
-              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", border: `1px solid ${T.border}`, background: T.surface, borderRadius: 10, padding: "9px 13px", marginBottom: 12 }}>
-                <span style={{ fontSize: 12.5, color: T.muted, minWidth: 180 }}>{needBake.length} proof PDF{needBake.length === 1 ? "" : "s"} not in Drive yet (built before send-time baking).</span>
-                <button onClick={() => bakeProofPdfs(needBake.map((x: any) => x.id))} style={ghostBtn}>Bake to Drive — no emails</button>
-              </div>
-            );
-          })()}
           {/* revised-proof nudge — revised proofs re-uploaded but not re-sent */}
           {(() => {
             const revisedItems = items.filter((it: any) => (filesByItem[it.id] || []).some((f: any) => f.stage === "proof" && f.revision_pending_send));
@@ -3903,7 +3889,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
           <div style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, padding: "22px 24px", maxWidth: 440, fontFamily: font }}>
             <div style={{ fontSize: 15, fontWeight: 900, marginBottom: 8 }}>Proofs are still baking</div>
             <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.5 }}>
-              {bakeRemainRef.current.size} PDF{bakeRemainRef.current.size === 1 ? "" : "s"} left. Leave now and the rest stop — this job&rsquo;s Drive links stay incomplete until someone runs &ldquo;Bake to Drive&rdquo; again. Finished ones are already saved.
+              {bakeRemainRef.current.size} PDF{bakeRemainRef.current.size === 1 ? "" : "s"} left. Leave now and the rest stop — this job&rsquo;s Drive links stay incomplete until the next send re-bakes them. Finished ones are already saved.
             </div>
             <div style={{ display: "flex", gap: 9, marginTop: 18, justifyContent: "flex-end" }}>
               <button onClick={() => setLeaveTarget(null)} style={{ background: T.text, color: T.bg, border: "none", borderRadius: 9, padding: "9px 16px", fontSize: 12.5, fontWeight: 800, cursor: "pointer", fontFamily: font }}>Stay and finish</button>
