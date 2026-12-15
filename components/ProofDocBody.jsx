@@ -6,10 +6,12 @@
 // `mockupSlot` (interactive MockupFrame on web; a static <img> in the PDF).
 import React from "react";
 import { sortSizes } from "@/lib/theme";
+import { isTagLoc } from "@/lib/proof-client";
 
 const LBL = { fontSize: 8.5, fontWeight: 700, color: "#a0a0ad", textTransform: "uppercase", letterSpacing: "0.05em" };
 const SEC = { fontSize: 9, fontWeight: 800, color: "#a0a0ad", textTransform: "uppercase", letterSpacing: "0.06em" };
-const isTag = (pl) => { const t = String(pl || "").toLowerCase().trim(); return t === "tag" || t === "tags"; };
+// Tag-ness rides on the location (isTagLoc), not its name: a renamed tag
+// ("Tag - 60/40") stays a tag.
 // A tag row's chips are SIZES (one tag print per size); each chip's hex is the
 // ink. Read-only, the old render labeled them "Colors" and drew white ink as a
 // white square on white paper, so a client saw empty checkboxes and no ink
@@ -106,7 +108,7 @@ export default function ProofDocBody({
   const locations = Array.isArray(s.locations) ? s.locations : [];
   const methods = Array.isArray(s.methods) ? s.methods : [];
   const notes = s.notes || "";
-  const nonTag = locations.filter(l => !isTag(l.placement));
+  const nonTag = locations.filter(l => !isTagLoc(l));
   const finishing = Array.isArray(s.finishing) ? s.finishing : (Array.isArray(s.instructions) ? s.instructions : []);
   const addOns = Array.isArray(s.addOns) ? s.addOns : [];
   const isFleece = !!s.isFleece;
@@ -188,7 +190,7 @@ export default function ProofDocBody({
         {locations.length === 0 && !E ? <div style={{ fontSize: 12, color: "#a0a0ad" }}>No print locations yet.</div> : (
           <div className="proof-loc-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
             {locations.map((p, i) => {
-              const tag = isTag(p.placement);
+              const tag = isTagLoc(p);
               return (
                 <div key={i} className="proof-loc-card" style={{ border: "1px solid #e0e0e4", borderRadius: 10, padding: "12px 14px", position: "relative", breakInside: "avoid" }}>
                   <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, paddingBottom: 8, marginBottom: 10, borderBottom: "1px solid #eee" }}>

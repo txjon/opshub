@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useConfirm } from "@/components/useConfirm";
 import { uploadToDrive, registerFileInDb } from "@/lib/drive-upload-client";
-import { deriveProofSummary, PROOF_RENDERER_VERSION } from "@/lib/proof-client";
+import { deriveProofSummary, PROOF_RENDERER_VERSION, isTagLoc } from "@/lib/proof-client";
 import { computeMockupLayout, MOCKUP_FRAME_ASPECT } from "@/lib/mockup-crop";
 import ProofDocView from "@/components/ProofDocView";
 import { useClientBranding } from "@/lib/branding-client";
@@ -191,6 +191,7 @@ function psdInfoToSpecLocations(info, priorLocations = []) {
       colors: (p.colors || []).map(c => ({ name: c.name || "", hex: c.hex || null })),
       callout: prior?.callout || DEFAULT_CALLOUTS[p.placement] || "",
       specialties: Array.isArray(prior?.specialties) ? prior.specialties : [],
+      ...(p.isTag || prior?.isTag ? { isTag: true } : {}),
     };
   });
 }
@@ -226,7 +227,7 @@ async function parsePsdFilesToSpec(psdFiles, prior = []) {
   // The proof renderer + summary recognize a tag by placement === "tag"/"tags"
   // (counted as "size tags", excluded from the location count). So a tag-file
   // PSD's locations are normalized to "Tag" to slot into that convention.
-  const isTagPlacement = (s) => { const t = (s || "").toLowerCase().trim(); return t === "tag" || t === "tags"; };
+  const isTagPlacement = (s) => isTagLoc({ placement: s });
   const merged = [];
   const errors = [];
   for (const f of (psdFiles || [])) {
@@ -238,7 +239,7 @@ async function parsePsdFilesToSpec(psdFiles, prior = []) {
       const placement = isTag
         ? (isTagPlacement(p.placement) ? p.placement : "Tag")
         : (p.placement || "");
-      merged.push({ ...p, placement });
+      merged.push({ ...p, placement, ...(isTag || isTagPlacement(placement) ? { isTag: true } : {}) });
     }
   }
   // Nothing read at all = say so (it used to hand back an empty spec, which
@@ -445,7 +446,7 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
   // above), NOT costing — same non-tag rows deriveProofSummary uses, so the
   // KPI, the cards, and the (auto) Summary Bar always agree.
   const proofNonTag = specLocations
-    .filter(l => !["tag", "tags"].includes(String(l.placement || "").toLowerCase().trim()));
+    .filter(l => !isTagLoc(l));
   const proofLocationCount = proofNonTag.length;
   const proofColorCount = proofNonTag.reduce((a, l) => a + ((l.colors || []).length), 0);
   // Add-ons active in Costing but not yet tagged to a specific location still
@@ -744,6 +745,7 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
         colors: p.colors || [],
         callout: p.callout || "",
         specialties: p.specialties || [],
+        ...(isTagLoc(p) ? { isTag: true } : {}),
       }));
   };
   const derivedSummary = deriveProofSummary(buildPrintInfo(), selInstructions);
@@ -1053,7 +1055,7 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
     removeFinishing: (i) => { if (i < costingFinishing.length) return; const chip = selInstructions[i - costingFinishing.length]; if (chip != null) setSelInstructions(prev => prev.filter(x => x !== chip)); },
     updateLocation: (i, patch) => setSpecLocations(prev => prev.map((r, k) => k === i ? { ...r, ...patch } : r)),
     addLocation: () => setSpecLocations(prev => [...prev, { placement: "", sizeText: "", colors: [], callout: "", specialties: [] }]),
-    addTag: () => { const _tagAll = (item.sizes && item.sizes.length) ? item.sizes : Object.keys(item.qtys || {}); const _tagQ = _tagAll.filter(sz => (item.qtys?.[sz] || 0) > 0); const tagSizes = _tagQ.length ? _tagQ : _tagAll; const ink = getLastTagInk(); setSpecLocations(prev => [...prev, { placement: "Tag", sizeText: "", colors: tagSizes.map(sz => ({ name: sz, hex: ink })), callout: DEFAULT_CALLOUTS["Tag"] || "", specialties: [] }]); },
+    addTag: () => { const _tagAll = (item.sizes && item.sizes.length) ? item.sizes : Object.keys(item.qtys || {}); const _tagQ = _tagAll.filter(sz => (item.qtys?.[sz] || 0) > 0); const tagSizes = _tagQ.length ? _tagQ : _tagAll; const ink = getLastTagInk(); setSpecLocations(prev => [...prev, { placement: "Tag", sizeText: "", colors: tagSizes.map(sz => ({ name: sz, hex: ink })), callout: DEFAULT_CALLOUTS["Tag"] || "", specialties: [], isTag: true }]); },
     removeLocation: (i) => setSpecLocations(prev => prev.filter((_, k) => k !== i)),
     addColor: (i) => setSpecLocations(prev => prev.map((r, k) => k === i ? { ...r, colors: [...(r.colors || []), { name: "", hex: null }] } : r)),
     updateColor: (i, j, patch) => setSpecLocations(prev => prev.map((r, k) => k === i ? { ...r, colors: (r.colors || []).map((c, m) => m === j ? { ...c, ...patch } : c) } : r)),
