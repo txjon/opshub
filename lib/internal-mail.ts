@@ -19,6 +19,10 @@ const FALLBACK = "production@housepartydistro.com";
 const RELEASE_TO = (process.env.EMAIL_RELEASES || "jon@housepartydistro.com").split(",").map(x => x.trim()).filter(Boolean);
 export const DEPT = {
   labs: process.env.EMAIL_LABS || FALLBACK,
+  // production — costing / quoting / ordering (Drake). The hub reorder rode
+  // `labs`, which is creative@ in prod, so nobody who quotes saw it (FOG
+  // HPD-2612-028, Dec 14 2026). Client approvals/payments already land here.
+  production: process.env.EMAIL_PRODUCTION || FALLBACK,
   distro: process.env.EMAIL_DISTRO || FALLBACK,
   ecomm: process.env.EMAIL_ECOMM || FALLBACK,
   // billing — client company info / tax certificates (Jon, Oct 13)
@@ -72,7 +76,7 @@ DONE WHEN: ${delivered ? "the delivery is accepted or a revision is asked for" :
     }
     case "cart_reorder":
       return {
-        to: [DEPT.labs],
+        to: [DEPT.production],
         subject: `Client reorder — ${e.jobNumber} (${e.client}) — cost & quote it`,
         text: `${e.client} built a reorder in their hub: ${e.itemCount} item${e.itemCount === 1 ? "" : "s"}, sizes prefilled from their last run.${e.note ? `\nTheir note: "${e.note}"` : ""}
 
