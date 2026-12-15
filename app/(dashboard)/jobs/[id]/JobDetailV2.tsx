@@ -298,9 +298,13 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
   // Art drop zone: which item's zone has a drag over it, and "2 of 5" progress.
   const [artDragOver, setArtDragOver] = useState<string | null>(null);
   const [uploadProg, setUploadProg] = useState<{ done: number; total: number } | null>(null);
+  // Dropped files show as tiles IMMEDIATELY (waiting → % → the real file, or
+  // Failed), so an upload is never invisible (Jon, Dec 14 2026).
+  type PendingUp = { key: string; name: string; stage: string; pct: number | null; error?: string };
+  const [pendingUp, setPendingUp] = useState<Record<string, PendingUp[]>>({});
   const [uploadingItem, setUploadingItem] = useState<string | null>(null);
-  const uploadArt = async (item: any, stage: string, file: File) => {
-    if (!file) return;
+  const uploadArt = async (item: any, stage: string, file: File, onProgress?: (pct: number) => void): Promise<string | null> => {
+    if (!file) return "No file";
     setUploadingItem(item.id);
     try {
       // Chunked Drive session upload (same path as PSD drops) — the old
@@ -311,6 +315,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
       const driveFile: any = await (uploadToDrive as any)({
         blob: file, fileName: file.name, mimeType: file.type || "application/octet-stream",
         itemId: item.id, clientName: job?.clients?.name || "", projectTitle: job?.title || "", itemName: item.name || "",
+        onProgress,
       });
       await registerFileInDb({
         ...driveFile, itemId: item.id, stage,
@@ -318,7 +323,8 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
       });
       const { data }: any = await createClient().from("item_files").select(FILE_COLS).eq("item_id", item.id).is("superseded_at", null).order("created_at");
       setFilesByItem(m => ({ ...m, [item.id]: data || [] }));
-    } catch (e) { failed("Art upload failed", e); }
+      return null;
+    } catch (e: any) { failed(`Upload failed: ${file.name}`, e); return e?.message || "Upload failed"; }
     finally { setUploadingItem(null); }
   };
   // Drop art, the stage is GUESSED from the file (Jon, Dec 14 2026: no more
@@ -343,18 +349,30 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
   };
   const uploadMany = async (item: any, list: File[]) => {
     const files = list.filter(Boolean);
-    if (!files.length || uploadingItem) return;
+    if (!files.length) return;
+    if (uploadingItem) { failed("Still uploading - drop the next files when this finishes"); return; }
     const isImg = (f: File) => /\.(png|jpe?g|webp|gif|heic)$/i.test(f.name);
     const ctx = { hasMockup: (filesByItem[item.id] || []).some((f: any) => f.stage === "mockup"), imagesInDrop: files.filter(isImg).length };
     // One mockup per item (a new one replaces the old), so only the first
     // file guessed as a mockup in a drop takes it; the rest land as client art.
     let mockupTaken = false;
-    setUploadProg({ done: 0, total: files.length });
-    for (let i = 0; i < files.length; i++) {
-      let stage = guessStage(files[i].name, ctx);
+    const plan = files.map((f, i) => {
+      let stage = guessStage(f.name, ctx);
       if (stage === "mockup") { if (mockupTaken) stage = "client_art"; mockupTaken = true; }
-      await uploadArt(item, stage, files[i]);
-      setUploadProg({ done: i + 1, total: files.length });
+      return { file: f, stage, key: `${Date.now()}-${i}-${f.name}` };
+    });
+    const patch = (key: string, p: Partial<PendingUp> | null) => setPendingUp(m => ({
+      ...m, [item.id]: (m[item.id] || []).flatMap(x => x.key !== key ? [x] : p === null ? [] : [{ ...x, ...p }]),
+    }));
+    // Every file shows now, waiting its turn; failures from an earlier drop clear.
+    setPendingUp(m => ({ ...m, [item.id]: plan.map(p => ({ key: p.key, name: p.file.name, stage: p.stage, pct: null })) }));
+    setUploadProg({ done: 0, total: plan.length });
+    for (let i = 0; i < plan.length; i++) {
+      const p = plan[i];
+      patch(p.key, { pct: 0 });
+      const err = await uploadArt(item, p.stage, p.file, pct => patch(p.key, { pct }));
+      patch(p.key, err ? { error: err, pct: null } : null);   // done → the real tile replaces it
+      setUploadProg({ done: i + 1, total: plan.length });
     }
     setUploadProg(null);
   };
@@ -384,6 +402,24 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
 
   const [wsIndex, setWsIndex] = useState<number | null>(null);   // open item worksheet index (null = closed)
   const [wsTask, setWsTask] = useState<string>("build");
+  // While an item worksheet is open, a file dropped anywhere OFF the Art panel
+  // must not fall through to the browser (Chrome downloads/opens it and the
+  // upload silently never happens). Say where to drop instead.
+  useEffect(() => {
+    if (wsIndex == null) return;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes("Files");
+    const inPanel = (e: DragEvent) => !!(e.target as HTMLElement)?.closest?.("[data-art-drop]");
+    const over = (e: DragEvent) => { if (hasFiles(e) && !inPanel(e)) e.preventDefault(); };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e) || inPanel(e)) return;
+      e.preventDefault();
+      failed(wsTask === "art" ? "Drop files on the Art panel to upload them" : "Open the item's Art tab to upload files");
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsIndex, wsTask]);
   // Proof editor (reuses the classic ProofModal — methods/locations/colors/crop/bake).
   const [proofItemId, setProofItemId] = useState<string | null>(null);
   const [proofMode, setProofMode] = useState<"edit" | "preview">("edit");
@@ -3216,8 +3252,15 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                     recalcPhase();
                   } catch (e) { failed("Approval not saved", e); }
                 };
+                const pend = pendingUp[it.id] || [];
                 return (
-                  <div>
+                  // The WHOLE Art panel takes a drop (a file dropped next to the
+                  // box used to fall through to the browser and never upload).
+                  <div data-art-drop
+                    onDragOver={e => { if (!Array.from(e.dataTransfer.types || []).includes("Files")) return; e.preventDefault(); if (artDragOver !== it.id) setArtDragOver(it.id); }}
+                    onDragLeave={e => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setArtDragOver(null); }}
+                    onDrop={e => { if (!e.dataTransfer.files?.length) return; e.preventDefault(); setArtDragOver(null); uploadMany(it, Array.from(e.dataTransfer.files)); }}
+                    style={{ position: "relative", borderRadius: 12, outline: artDragOver === it.id ? `2px dashed ${T.accent}` : "none", outlineOffset: 6 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 10 }}>
                       <span style={wlbl}>Files · {files.length + (proofByItem[it.id] ? 1 : 0)}</span>
                       <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -3342,7 +3385,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                       </div>
                     )}
                     {tip(<>Drop art below: each file's type is guessed and can be changed on its label. A mockup unlocks <b style={{ color: T.text }}>Make the proof</b> — the editor clients approve and vendors print from. The proof itself is a card below: it is drawn from the current art whenever anyone opens it, so it can never be out of date.</>)}
-                    {files.length === 0 ? (
+                    {files.length === 0 && !pend.length && !proofByItem[it.id] ? (
                       <div style={{ fontSize: 13, color: T.faint, padding: "16px 0" }}>No files on this item yet.</div>
                     ) : (
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(88px, 1fr))", gap: 10 }}>
@@ -3409,6 +3452,30 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                             </div>
                           );
                         })}
+                        {pend.map(u => (
+                          <div key={u.key} title={u.error ? `${u.name}: ${u.error}` : u.name}>
+                            <div style={{ aspectRatio: "1 / 1", borderRadius: 8, border: `1px ${u.error ? "solid" : "dashed"} ${u.error ? T.red : T.border}`, background: T.surface,
+                              display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, padding: 8, position: "relative" }}>
+                              {u.error ? (
+                                <>
+                                  <span style={{ fontSize: 11, fontWeight: 800, color: T.red }}>Failed</span>
+                                  <button onClick={() => setPendingUp(m => ({ ...m, [it.id]: (m[it.id] || []).filter(x => x.key !== u.key) }))}
+                                    style={{ ...ghostBtn, padding: "2px 8px", fontSize: 10 }}>Dismiss</button>
+                                </>
+                              ) : (
+                                <>
+                                  <span style={{ fontFamily: mono, fontSize: 15, fontWeight: 800, color: T.text }}>{u.pct == null ? "…" : `${u.pct}%`}</span>
+                                  <span style={{ fontSize: 9.5, color: T.muted }}>{u.pct == null ? "Waiting" : u.pct >= 100 ? "Saving" : "Uploading"}</span>
+                                  <div style={{ position: "absolute", left: 8, right: 8, bottom: 8, height: 3, borderRadius: 2, background: T.border }}>
+                                    <div style={{ width: `${u.pct || 0}%`, height: "100%", borderRadius: 2, background: T.text, transition: "width 200ms" }} />
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 10, color: T.muted, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.name}</div>
+                            <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", color: u.error ? T.red : T.faint }}>{u.stage.replace(/_/g, " ")}</div>
+                          </div>
+                        ))}
                       </div>
                     )}
                     {/* upload — drop zone; the type is guessed per file
@@ -3418,9 +3485,6 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                       const over = artDragOver === it.id;
                       return (
                         <label
-                          onDragOver={e => { e.preventDefault(); if (!busy && artDragOver !== it.id) setArtDragOver(it.id); }}
-                          onDragLeave={e => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setArtDragOver(null); }}
-                          onDrop={e => { e.preventDefault(); setArtDragOver(null); if (!busy) uploadMany(it, Array.from(e.dataTransfer.files || [])); }}
                           style={{ display: "block", marginTop: 16, padding: "18px 14px", borderRadius: 10, textAlign: "center", cursor: busy ? "default" : "pointer",
                             border: `1.5px dashed ${over ? T.accent : T.border}`, background: over ? `${T.accent}12` : "transparent", transition: "border-color 120ms, background 120ms" }}>
                           <div style={{ fontSize: 13, fontWeight: 700, color: busy ? T.muted : T.text }}>
