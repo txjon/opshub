@@ -4,7 +4,6 @@ import { T, font, mono } from "@/lib/theme";
 import { createClient } from "@/lib/supabase/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useConfirm } from "@/components/useConfirm";
-import { extractPrintInfoFromPsd } from "@/lib/mockup-client";
 import { uploadToDrive, registerFileInDb } from "@/lib/drive-upload-client";
 import { deriveProofSummary, PROOF_RENDERER_VERSION } from "@/lib/proof-client";
 import { computeMockupLayout, MOCKUP_FRAME_ASPECT } from "@/lib/mockup-crop";
@@ -196,19 +195,17 @@ function psdInfoToSpecLocations(info, priorLocations = []) {
   });
 }
 
-// Fetch + parse a print-ready PSD (db file row) into print info.
-// dl=1 forces the full PSD bytes — the thumbnail endpoint otherwise
-// serves Drive's PNG thumb for non-renderable mimes, which ag-psd
-// can't parse.
+// Parse a print-ready PSD (db file row) into print info — SERVER side
+// (lib/psd-print-info, Dec 14 2026): only the head of the file is read and any
+// color mode / bit depth works. The browser used to download the whole PSD and
+// run ag-psd, which refuses CMYK (FOG's Echelon Screamer failed silently).
+// Proof spec keeps a location even when its art layer is hidden in the PSD
+// (keepHiddenLocations, applied by the route).
 async function parsePsdFileToInfo(fileRow) {
-  const res = await fetch(`/api/files/thumbnail?id=${fileRow.drive_file_id}&dl=1`);
-  const buf = await res.arrayBuffer();
-  const { readPsd } = await import("ag-psd");
-  const psd = readPsd(new Uint8Array(buf));
-  // Proof spec: keep a print location even when its art layer is toggled off in
-  // the PSD (a location shouldn't vanish from a client proof over layer
-  // visibility). The mockup path calls this WITHOUT the flag.
-  return extractPrintInfoFromPsd(psd, { keepHiddenLocations: true });
+  const res = await fetch(`/api/files/psd-print-info?id=${encodeURIComponent(fileRow.drive_file_id)}`);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body?.error || `couldn't read ${fileRow.file_name}`);
+  return body.info || [];
 }
 
 // A PSD whose filename reads like a tag/neck-label file is treated as the tag
@@ -231,11 +228,12 @@ async function parsePsdFilesToSpec(psdFiles, prior = []) {
   // PSD's locations are normalized to "Tag" to slot into that convention.
   const isTagPlacement = (s) => { const t = (s || "").toLowerCase().trim(); return t === "tag" || t === "tags"; };
   const merged = [];
+  const errors = [];
   for (const f of (psdFiles || [])) {
     const isTag = TAG_PSD_HINT.test(f.file_name || "");
     let info = [];
     try { info = await parsePsdFileToInfo(f); }
-    catch (e) { console.error("PSD parse error:", f.file_name, e); }
+    catch (e) { console.error("PSD parse error:", f.file_name, e); errors.push(`${f.file_name}: ${e.message}`); }
     for (const p of (info || [])) {
       const placement = isTag
         ? (isTagPlacement(p.placement) ? p.placement : "Tag")
@@ -243,6 +241,9 @@ async function parsePsdFilesToSpec(psdFiles, prior = []) {
       merged.push({ ...p, placement });
     }
   }
+  // Nothing read at all = say so (it used to hand back an empty spec, which
+  // looked like a PSD with no print groups).
+  if (!merged.length && errors.length) throw new Error(errors.join(" · "));
   const seen = new Set();
   const deduped = merged.filter(p => {
     const k = (p.placement || "").toLowerCase().trim();
@@ -456,6 +457,15 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
   const [psdNewer, setPsdNewer] = useState(false);
   const seededFromRef = useRef(null);
   const lastSavedSpecRef = useRef(null);
+  // Cancel (Jon, Dec 14 2026): edits autosave as you go, so Cancel has to PUT
+  // BACK what was there on open, not just close. The spec as it was in the
+  // database, the editor's snapshot of it, whether anything was written since,
+  // and a latch that stops any pending autosave from landing after Cancel.
+  const openProofSpecRef = useRef(item.proof_spec ?? null);
+  const openSnapRef = useRef(null);
+  const savedSinceOpenRef = useRef(false);
+  const cancelledRef = useRef(false);
+  const inflightSaveRef = useRef(null);
   // Reorder/copied items carry a proof_spec but the new job has NO costing yet —
   // costProd is undefined, so buildSpec's costing-derived baked fields (finishing,
   // addOns, isFleece) would silently rebuild as EMPTY on the first autosave and
@@ -549,7 +559,7 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
         try {
           setSpecLocations(await parsePsdFilesToSpec(psdFiles));
           seededFromRef.current = { fileId: psdFile.drive_file_id, fileIds: psdFiles.map(f => f.drive_file_id), at: new Date().toISOString() };
-        } catch(e) { console.error("PSD parse error:", e); }
+        } catch(e) { console.error("PSD parse error:", e); setError("Couldn't pull from the PSD: " + e.message); }
         finally { setLoadingPsd(false); setSpecLoaded(true); }
       })();
       return;
@@ -650,11 +660,15 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
     const snapshot = JSON.stringify(buildSpec());
     if (snapshot === lastSavedSpecRef.current) return;
     const t = setTimeout(async () => {
+      if (cancelledRef.current) return;
       try {
         const spec = withStamps(JSON.parse(snapshot));
-        const { error: err } = await createClient().from("items").update({ proof_spec: spec }).eq("id", item.id);
+        const req = createClient().from("items").update({ proof_spec: spec }).eq("id", item.id);
+        inflightSaveRef.current = req;
+        const { error: err } = await req;
         if (err) throw err;
         lastSavedSpecRef.current = snapshot;
+        savedSinceOpenRef.current = true;
         if (onUpdateItem) onUpdateItem(item.id, { proof_spec: spec });
       } catch (e) { console.error("Proof spec save error:", e); }
     }, 800);
@@ -669,10 +683,11 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
   // unmounted) so its debounce keeps running and edits never get cancelled; this is
   // the belt-and-suspenders write on Exit/Download.
   function flushSpecSave() {
-    if (!specLoaded) return;
+    if (!specLoaded || cancelledRef.current) return;
     const snapshot = JSON.stringify(buildSpec());
     if (snapshot === lastSavedSpecRef.current) return;
     lastSavedSpecRef.current = snapshot;
+    savedSinceOpenRef.current = true;
     const spec = withStamps(JSON.parse(snapshot));
     createClient().from("items").update({ proof_spec: spec }).eq("id", item.id)
       .then(({ error: err }) => {
@@ -783,6 +798,7 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
   useEffect(() => {
     if (!specLoaded) return;
     const openSnap = JSON.stringify(buildSpec());
+    if (openSnapRef.current === null) openSnapRef.current = openSnap;
     if (driveBakedSpecRef.current === null) driveBakedSpecRef.current = openSnap;
     // Merely OPENING the editor is not an edit: seed the save baseline so the
     // mount-time autosave doesn't fire and mark the proof drifted.
@@ -953,6 +969,29 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
   // from what the editor shows — the whole reason this work exists (Jon,
   // Sep 2026: "shouldn't edit proof serve as rebuilding?"). Yes.
   const [closingBake, setClosingBake] = useState(false);
+  // Cancel = leave the proof exactly as it was when the editor opened: no new
+  // version, and any autosaved edits written back to the opening spec.
+  async function handleCancel() {
+    if (closingBake) return;
+    const changed = savedSinceOpenRef.current || (specLoaded && openSnapRef.current !== null && JSON.stringify(buildSpec()) !== openSnapRef.current);
+    if (changed && !await confirm({ title: "Discard your changes?", message: "The proof goes back to how it was when you opened it.", confirmLabel: "Discard changes", confirmColor: T.amber })) return;
+    cancelledRef.current = true;
+    // An autosave already on the wire must land BEFORE the revert, not after it.
+    try { await inflightSaveRef.current; } catch { /* reverting anyway */ }
+    if (savedSinceOpenRef.current) {
+      const original = openProofSpecRef.current;
+      const { error: err } = await createClient().from("items").update({ proof_spec: original }).eq("id", item.id);
+      if (err) {
+        cancelledRef.current = false;
+        setError("Couldn't discard the changes: " + err.message);
+        return;
+      }
+      if (onUpdateItem) onUpdateItem(item.id, { proof_spec: original });
+    }
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    onClose(false);
+  }
+
   async function handleClose() {
     flushSpecSave();
     if (specLoaded) {
@@ -1069,8 +1108,12 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
             {/* The button says what it does: this is the save. Leaving it
                 labelled "Exit" made the only control in the editor look like a
                 way out rather than the way to keep the proof (Jon, Sep 2026). */}
-            <button onClick={handleClose} disabled={closingBake} title="Saves the proof and closes"
-              style={{ border: "none", background: T.text, color: "#0a0a0a", fontSize: 12, fontWeight: 700, padding: "7px 16px", borderRadius: 8, cursor: closingBake ? "default" : "pointer", fontFamily: font, opacity: closingBake ? 0.6 : 1 }}>{closingBake ? "Saving the proof…" : (specLoaded && isDriveDirty() ? "Save proof" : "Close")}</button>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 4 }}>
+              <button onClick={handleClose} disabled={closingBake} title="Saves the proof and closes"
+                style={{ border: "none", background: T.text, color: "#0a0a0a", fontSize: 12, fontWeight: 700, padding: "7px 16px", borderRadius: 8, cursor: closingBake ? "default" : "pointer", fontFamily: font, opacity: closingBake ? 0.6 : 1 }}>{closingBake ? "Saving the proof…" : (specLoaded && isDriveDirty() ? "Save proof" : "Close")}</button>
+              <button onClick={handleCancel} disabled={closingBake} title="Close without saving: the proof stays as it was when you opened it"
+                style={{ border: `1px solid ${T.border}`, background: "transparent", color: T.muted, fontSize: 11.5, fontWeight: 600, padding: "5px 16px", borderRadius: 8, cursor: closingBake ? "default" : "pointer", fontFamily: font }}>Cancel</button>
+            </div>
           </div>
         </div>
 
