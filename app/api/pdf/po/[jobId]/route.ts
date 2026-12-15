@@ -11,7 +11,7 @@ import { contentDisposition } from "@/lib/pdf/filename";
 import { getPdfBranding } from "@/lib/branding";
 import { vendorPaperShipTo, splitShipToHtml } from "@/lib/destinations";
 import { sizeMatrixHtml } from "@/lib/size-grid";
-import { loadProductionFiles, releaseFor } from "@/lib/production-files";
+import { loadProductionFiles, loadProofVersions, releaseFor } from "@/lib/production-files";
 import { PO_STANDING_PRODUCTION_NOTES } from "@/lib/po-standing-notes";
 import { appBaseUrl } from "@/lib/public-url";
 
@@ -358,7 +358,7 @@ const esc = (v: any) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&l
         const files: any[] = item.files || [];
         const prints = files.filter((f: any) => f.stage === "print_ready");
         const others = files.filter((f: any) => f.stage !== "print_ready");
-        const fmtUp = (iso: string) => { try { return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" , timeZone: "America/Los_Angeles" }); } catch { return ""; } };
+        const fmtUp = (iso: string) => { if (!iso) return ""; try { return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" , timeZone: "America/Los_Angeles" }); } catch { return ""; } };
         const stageLbl: Record<string, string> = { print_ready: "PRINT FILE", proof: "PROOF", mockup: "MOCKUP" };
         const row = (f: any, strong: boolean) => `<div style="display:flex;align-items:center;gap:6px;padding:2px 0;border-bottom:0.5px solid #ececec">
             <span style="display:inline-block;min-width:52px;font-size:7px;font-weight:800;letter-spacing:0.08em;color:${strong ? "#1a1a1a" : "#aaa"}">${stageLbl[f.stage] || f.stage}</span>
@@ -535,6 +535,18 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
     // PO prints and the thumbnail source. One query, one source of truth.
     const itemIds = (items || []).map((it: any) => it.id);
     const filesByItem = await loadProductionFiles(supabase, itemIds);
+    // Proofs on the VERSION system have no item_files row, so they were missing
+    // from the PO's file list, which tells the printer "files not listed here
+    // are not part of this PO" (FOG HPD-2612-019, Dec 14 2026). The version
+    // that counts (approved, else latest sent) is listed in the proof's place;
+    // the vendor portal behind "Download files" already serves it.
+    const proofVers = await loadProofVersions(supabase, itemIds);
+    for (const id of Object.keys(proofVers)) {
+      const v = proofVers[id];
+      const list = filesByItem[id] || (filesByItem[id] = []);
+      if (list.some((f: any) => f.stage === "proof")) continue;
+      list.push({ stage: "proof", name: `Proof v${v.version}${v.state === "approved" ? " (approved)" : ""}`, createdAt: v.approvedAt || "" } as any);
+    }
     const mockupByItem: Record<string, string> = {};
     for (const id of Object.keys(filesByItem)) {
       const m = filesByItem[id].find(f => f.stage === "mockup");
