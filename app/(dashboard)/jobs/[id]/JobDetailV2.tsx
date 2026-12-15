@@ -1769,22 +1769,25 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
   // PSD with ag-psd. Seeds ONLY items with no print locations yet, and writes
   // through the normal deco overlay + debounced flush (fresh RMW + _savedAt
   // stamp + sell recompute + refresh-financials — the guarded path). ──
-  const pullFromPsds = async () => {
+  // manual = the button: say why nothing happened (it used to just stop).
+  const pullFromPsds = async (manual = false) => {
     if (isCostingLocked(job) || pullingPsds) return 0;
     const needs = items.filter((it: any) => {
       const cp = decoState[it.id] || cpFor(it) || {};
       return !Object.values(cp.printLocations || {}).some((l: any) => l?.location);
     });
-    if (!needs.length) return 0;
+    if (!needs.length) { if (manual) failed("Every item already has print locations - clear one to re-pull it"); return 0; }
     setPullingPsds(true);
     let populated = 0;
+    const unread: string[] = [];
     try {
       const supabase = createClient();
       const { data: psdFiles } = await supabase.from("item_files")
         .select("item_id, drive_file_id, file_name, notes")
         .in("item_id", needs.map((it: any) => it.id))
+        .is("superseded_at", null)
         .ilike("file_name", "%.psd");
-      if (!psdFiles?.length) return 0;
+      if (!psdFiles?.length) { if (manual) failed("No PSD on the items that need print locations"); return 0; }
       const psdByItem: Record<string, any> = {};
       for (const f of psdFiles as any[]) { if (!psdByItem[f.item_id]) psdByItem[f.item_id] = f; }
       const PLACEMENT_MAP: Record<string, string> = { Front: "Full Front", "Full Front": "Full Front", Back: "Full Back", "Full Back": "Full Back", "Left Chest": "Left Chest", "Right Chest": "Right Chest", "Left Sleeve": "Left Sleeve", "Right Sleeve": "Right Sleeve", Neck: "Neck", Hood: "Hood", Pocket: "Pocket" };
@@ -1798,13 +1801,13 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
           try { cached = psdFile.notes ? JSON.parse(psdFile.notes) : null; } catch {}
           if (cached?.psd_locations) { locs = cached.psd_locations; hasTag = !!cached.psd_has_tag; }
           else {
-            // dl=1: the thumbnail endpoint serves Drive's PNG for PSD mimes by
-            // default — we need the real bytes for ag-psd.
-            const res = await fetch(`/api/files/thumbnail?id=${psdFile.drive_file_id}&dl=1`);
-            if (!res.ok) continue;
-            const { readPsd } = await import("ag-psd");
-            const psd = readPsd(new Uint8Array(await res.arrayBuffer()));
-            const groups = [...(psd.children || [])].reverse();
+            // Layer tree read server-side from the head of the file only
+            // (lib/psd-layers): any color mode or bit depth, no 300MB pull.
+            // ag-psd refused CMYK and failed silently (Echelon, Dec 14 2026).
+            const res = await fetch(`/api/files/psd-layers?id=${encodeURIComponent(psdFile.drive_file_id)}`);
+            const body: any = await res.json().catch(() => ({}));
+            if (!res.ok) { unread.push(`${item.name}: ${body?.error || "couldn't read the PSD"}`); continue; }
+            const groups: any[] = body.tree || [];
             locs = [];
             for (const g of groups) {
               if (SKIP_GROUPS.includes(g.name as string)) continue;
@@ -1814,7 +1817,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
               locs.push({ placement: (g.name || "") as string, colorCount: g.children.filter((l: any) => !SKIP_GROUPS.includes(l.name) && l.name).length });
             }
           }
-          if (!locs?.length && !hasTag) continue;
+          if (!locs?.length && !hasTag) { unread.push(`${item.name}: no print groups in ${psdFile.file_name}`); continue; }
           const newLocations: Record<string, any> = {};
           let locIdx = 1;
           for (const loc of locs || []) {
@@ -1827,8 +1830,9 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
           setDecoState(s => ({ ...s, [itemId]: next }));
           schedulePersist(item, next);
           populated++;
-        } catch (e) { console.warn("[Pull from PSDs] item failed:", itemId, e); }
+        } catch (e) { console.warn("[Pull from PSDs] item failed:", itemId, e); unread.push(`${item.name}: couldn't read the PSD`); }
       }
+      if (unread.length && manual) failed(`Pull from PSDs - ${unread.join(" · ")}`);
       if (populated > 0) logJobActivity(job.id, `Print data pulled from PSDs on ${populated} item${populated === 1 ? "" : "s"}`);
     } finally { setPullingPsds(false); }
     return populated;
@@ -3123,7 +3127,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                         <div style={{ marginTop: 16 }}>
                           <DecorationPanel p={allAssembled[wsIndex!]} i={wsIndex!} costProds={allAssembled} PRINTERS={printers} decoratorRecords={decoratorRecords} updateProd={updateProd} setCostProds={setCostProdsFn} lookupPrintPrice={lookupPrint} lookupTagPrice={lookupTag} costingLocked={locked} hideVendorApplyAll flush
                             headerExtra={!locked ? (
-                              <button onClick={() => pullFromPsds()} disabled={pullingPsds} title="Seed print locations + color counts from uploaded PSDs (only items with no locations yet)"
+                              <button onClick={() => pullFromPsds(true)} disabled={pullingPsds} title="Seed print locations + color counts from uploaded PSDs (only items with no locations yet)"
                                 style={{ ...ghostBtn, padding: "4px 11px", fontSize: 11, opacity: pullingPsds ? 0.6 : 1 }}>{pullingPsds ? "Pulling…" : "Pull from PSDs"}</button>
                             ) : null} />
                         </div>
