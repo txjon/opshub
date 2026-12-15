@@ -295,7 +295,9 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
 
   // Art upload → Google Drive via /api/files (per item, per stage). On success,
   // re-pull the item's files so the grid updates.
-  const [uploadStage, setUploadStage] = useState("mockup");
+  // Art drop zone: which item's zone has a drag over it, and "2 of 5" progress.
+  const [artDragOver, setArtDragOver] = useState<string | null>(null);
+  const [uploadProg, setUploadProg] = useState<{ done: number; total: number } | null>(null);
   const [uploadingItem, setUploadingItem] = useState<string | null>(null);
   const uploadArt = async (item: any, stage: string, file: File) => {
     if (!file) return;
@@ -318,6 +320,54 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
       setFilesByItem(m => ({ ...m, [item.id]: data || [] }));
     } catch (e) { failed("Art upload failed", e); }
     finally { setUploadingItem(null); }
+  };
+  // Drop art, the stage is GUESSED from the file (Jon, Dec 14 2026: no more
+  // pick-a-type-then-upload). Extension first, then the name: PSD/TIFF print,
+  // AI/EPS/SVG vector, a PDF is a vector unless it's named proof/mockup, an
+  // image is the mockup when named so (or it's the only image and the item has
+  // none yet), else client art. Wrong guesses are fixed on the tile's label.
+  const guessStage = (name: string, ctx: { hasMockup: boolean; imagesInDrop: number }) => {
+    const n = name.toLowerCase();
+    const ext = (/\.([a-z0-9]+)$/.exec(n)?.[1]) || "";
+    const says = (re: RegExp) => re.test(n);
+    if (["psd", "psb", "tif", "tiff"].includes(ext)) return "print_ready";
+    if (["ai", "eps", "svg"].includes(ext)) return "vector";
+    if (ext === "pdf") return says(/proof/) ? "proof" : says(/mock/) ? "mockup" : "vector";
+    if (["png", "jpg", "jpeg", "webp", "gif", "heic"].includes(ext)) {
+      if (says(/mock/)) return "mockup";
+      if (says(/print|sep|film|final/)) return "print_ready";
+      if (says(/client|ref|inspo|sketch/)) return "client_art";
+      return !ctx.hasMockup && ctx.imagesInDrop === 1 ? "mockup" : "client_art";
+    }
+    return "client_art";
+  };
+  const uploadMany = async (item: any, list: File[]) => {
+    const files = list.filter(Boolean);
+    if (!files.length || uploadingItem) return;
+    const isImg = (f: File) => /\.(png|jpe?g|webp|gif|heic)$/i.test(f.name);
+    const ctx = { hasMockup: (filesByItem[item.id] || []).some((f: any) => f.stage === "mockup"), imagesInDrop: files.filter(isImg).length };
+    // One mockup per item (a new one replaces the old), so only the first
+    // file guessed as a mockup in a drop takes it; the rest land as client art.
+    let mockupTaken = false;
+    setUploadProg({ done: 0, total: files.length });
+    for (let i = 0; i < files.length; i++) {
+      let stage = guessStage(files[i].name, ctx);
+      if (stage === "mockup") { if (mockupTaken) stage = "client_art"; mockupTaken = true; }
+      await uploadArt(item, stage, files[i]);
+      setUploadProg({ done: i + 1, total: files.length });
+    }
+    setUploadProg(null);
+  };
+  const retagFile = async (item: any, f: any, stage: string) => {
+    if (stage === f.stage) return;
+    const mockup = stage === "mockup" ? (filesByItem[item.id] || []).find((x: any) => x.stage === "mockup" && x.id !== f.id) : null;
+    if (mockup && !await confirmDlg({ title: "Replace the mockup?", message: `An item has one mockup. "${mockup.file_name}" comes off this item and "${f.file_name}" becomes the mockup.`, confirmLabel: "Replace mockup" })) return;
+    try {
+      const res = await fetch("/api/files/stage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileId: f.id, stage }) });
+      if (!res.ok) { failed("File type not changed", (await res.json().catch(() => ({})))?.error || res.status); return; }
+      const { data }: any = await createClient().from("item_files").select(FILE_COLS).eq("item_id", item.id).is("superseded_at", null).order("created_at");
+      setFilesByItem(m => ({ ...m, [item.id]: data || [] }));
+    } catch (e) { failed("File type not changed", e); }
   };
   // Delete a file from the worksheet strip — removes the item_files row and the
   // Drive file (the API keeps the Drive copy if another item still references
@@ -3287,7 +3337,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                           style={{ ...ghostBtn, marginTop: 8, borderColor: T.amber, color: T.amber }}>Rebuild the PDF</button>
                       </div>
                     )}
-                    {tip(<>Upload art by stage (mockup, proof, print-ready). A mockup unlocks <b style={{ color: T.text }}>Make the proof</b> — the editor clients approve and vendors print from. The proof itself is a card below: it is drawn from the current art whenever anyone opens it, so it can never be out of date.</>)}
+                    {tip(<>Drop art below: each file's type is guessed and can be changed on its label. A mockup unlocks <b style={{ color: T.text }}>Make the proof</b> — the editor clients approve and vendors print from. The proof itself is a card below: it is drawn from the current art whenever anyone opens it, so it can never be out of date.</>)}
                     {files.length === 0 ? (
                       <div style={{ fontSize: 13, color: T.faint, padding: "16px 0" }}>No files on this item yet.</div>
                     ) : (
@@ -3322,8 +3372,10 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                         })()}
                         {files.filter((f: any) => !(proofByItem[it.id] && f.stage === "proof")).map((f: any) => {
                           const ap = f.approval === "approved" ? T.green : f.approval === "revision_requested" ? T.amber : T.faint;
+                          const retaggable = ["client_art", "vector", "mockup", "print_ready"].includes(f.stage);
                           return (
-                            <a key={f.drive_file_id + f.file_name} href={thumbSrc(f.drive_file_id, true)} target="_blank" rel="noreferrer" title={f.file_name} style={{ textDecoration: "none", position: "relative", display: "block" }}>
+                            <div key={f.drive_file_id + f.file_name} style={{ position: "relative" }}>
+                            <a href={thumbSrc(f.drive_file_id, true)} target="_blank" rel="noreferrer" title={f.file_name} style={{ textDecoration: "none", position: "relative", display: "block" }}>
                               <button title="Delete file" onClick={e => { e.preventDefault(); e.stopPropagation(); deleteFile(it, f); }}
                                 style={{ position: "absolute", top: 4, right: 4, zIndex: 1, width: 20, height: 20, borderRadius: 999, border: "none", background: "rgba(10,10,10,0.6)", color: "#fff", fontSize: 11, lineHeight: "20px", textAlign: "center", padding: 0, cursor: "pointer" }}>✕</button>
                               {/* button (an <a> can't nest in the tile's <a>) — dl=1 serves the
@@ -3335,28 +3387,49 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                                 <img src={thumbSrc(f.drive_file_id)} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
                               </div>
                               <div style={{ fontSize: 10, color: T.muted, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.file_name}</div>
-                              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", color: ap }}>{(f.stage || "").replace(/_/g, " ")}{f.approval === "approved" ? " ✓" : ""}</div>
                             </a>
+                            {/* The stage label IS the control (dotted = click to
+                                edit): fix a wrong guess from the drop. Proofs
+                                keep theirs (approval + the frozen-proof rule). */}
+                            {retaggable ? (
+                              <select value={f.stage} onChange={e => retagFile(it, f, e.target.value)} title="Change the file type"
+                                style={{ appearance: "none", WebkitAppearance: "none", background: "none", border: "none", borderBottom: "1px dotted currentColor", borderRadius: 0, padding: 0, cursor: "pointer", fontFamily: font, fontSize: 8.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", color: ap, outline: "none", maxWidth: "100%" }}>
+                                <option value="mockup">Mockup</option>
+                                <option value="print_ready">Print ready</option>
+                                <option value="vector">Vector</option>
+                                <option value="client_art">Client art</option>
+                              </select>
+                            ) : (
+                              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", color: ap }}>{(f.stage || "").replace(/_/g, " ")}{f.approval === "approved" ? " ✓" : ""}</div>
+                            )}
+                            </div>
                           );
                         })}
                       </div>
                     )}
-                    {/* upload — per stage */}
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 16, paddingTop: 14, borderTop: `1px solid ${T.border}44`, flexWrap: "wrap" }}>
-                      <select value={uploadStage} onChange={e => setUploadStage(e.target.value)}
-                        style={{ padding: "8px 10px", borderRadius: 8, border: `1px solid ${T.border}`, background: T.surface, color: T.text, fontSize: 12.5, fontFamily: font, outline: "none" }}>
-                        <option value="client_art">Client art</option>
-                        <option value="vector">Vector</option>
-                        <option value="mockup">Mockup</option>
-                        <option value="proof">Proof</option>
-                        <option value="print_ready">Print-ready</option>
-                      </select>
-                      <label style={{ ...previewBtn, cursor: uploadingItem === it.id ? "default" : "pointer", opacity: uploadingItem === it.id ? 0.6 : 1 }}>
-                        {uploadingItem === it.id ? "Uploading…" : "+ Upload file"}
-                        <input type="file" style={{ display: "none" }} disabled={uploadingItem === it.id}
-                          onChange={e => { const f = e.target.files?.[0]; if (f) uploadArt(it, uploadStage, f); e.currentTarget.value = ""; }} />
-                      </label>
-                    </div>
+                    {/* upload — drop zone; the type is guessed per file
+                        (guessStage) and fixed on the tile's label */}
+                    {(() => {
+                      const busy = !!uploadingItem;
+                      const over = artDragOver === it.id;
+                      return (
+                        <label
+                          onDragOver={e => { e.preventDefault(); if (!busy && artDragOver !== it.id) setArtDragOver(it.id); }}
+                          onDragLeave={e => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setArtDragOver(null); }}
+                          onDrop={e => { e.preventDefault(); setArtDragOver(null); if (!busy) uploadMany(it, Array.from(e.dataTransfer.files || [])); }}
+                          style={{ display: "block", marginTop: 16, padding: "18px 14px", borderRadius: 10, textAlign: "center", cursor: busy ? "default" : "pointer",
+                            border: `1.5px dashed ${over ? T.accent : T.border}`, background: over ? `${T.accent}12` : "transparent", transition: "border-color 120ms, background 120ms" }}>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: busy ? T.muted : T.text }}>
+                            {busy && uploadingItem === it.id
+                              ? (uploadProg && uploadProg.total > 1 ? `Uploading ${Math.min(uploadProg.done + 1, uploadProg.total)} of ${uploadProg.total}…` : "Uploading…")
+                              : over ? "Drop to upload" : "Drop art files here, or click to choose"}
+                          </div>
+                          <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>PSD/TIFF → print ready · AI/EPS/SVG/PDF → vector · images → mockup or client art. Wrong type? Click the label under the file.</div>
+                          <input type="file" multiple style={{ display: "none" }} disabled={busy}
+                            onChange={e => { const fl = Array.from(e.target.files || []); e.currentTarget.value = ""; uploadMany(it, fl); }} />
+                        </label>
+                      );
+                    })()}
                     {/* The proof lives in one place now: the line and button at
                         the top of this tab, and the proof card in the strip.
                         The old row below repeated both (Jon: two buttons). */}
