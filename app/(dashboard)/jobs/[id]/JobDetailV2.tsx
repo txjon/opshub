@@ -84,7 +84,9 @@ const PICKER_SOURCES: [string, string, string, string][] = [
 const fmtMoney = (n: number) => "$" + (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtDT = (iso: string) => iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 // thumbByItem holds a Drive file_id (not a URL) — build the thumbnail endpoint URL.
-const thumbSrc = (id: string, full = false) => id ? `/api/files/thumbnail?id=${id}${full ? "" : "&thumb=1"}` : "";
+// &pv=2: the PSD embedded-preview fallback (Dec 14 2026) — busts browser
+// caches still holding the old 10-minute "No preview" answer.
+const thumbSrc = (id: string, full = false) => id ? `/api/files/thumbnail?id=${id}${full ? "" : "&thumb=1&pv=2"}` : "";
 // Stack an address into mailing-label lines: name / street+suite / city, ST ZIP.
 // Respects existing newlines; also splits a one-line comma address on the trailing "ST ZIP".
 const addrLines = (addr: string): string[] => {

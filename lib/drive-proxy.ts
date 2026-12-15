@@ -141,7 +141,9 @@ export async function proxyDriveFile(fileId: string, opts: DriveProxyOpts = {}):
   // so, small. Serving the raw file here blew Vercel's 4.5MB response cap and
   // took the designer page's PDF/ZIP down with it (Aug 26).
   if ((useThumbnail || mustUseThumbnail) && !forceDownload) {
-    return new Response("No preview", { status: 404, headers: { "Cache-Control": "private, max-age=600" } });
+    // no-store: a preview can appear later (Drive catches up, or the embedded
+    // fallback ships), and a remembered miss kept the tile blank (Dec 14 2026).
+    return new Response("No preview", { status: 404, headers: { "Cache-Control": "no-store" } });
   }
 
   const res = await fetch(
