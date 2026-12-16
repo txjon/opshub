@@ -23,58 +23,15 @@ function getDrive() {
   return google.drive({ version: "v3", auth: getAuth() });
 }
 
-// Per-tenant root folder. Reads companies.drive_folder_id of the
-// active tenant (set by the layout via x-company-slug request header)
-// and falls back to the env var when no tenant context is available
-// (cron jobs, build-time, etc.). HPD's row leaves drive_folder_id
-// NULL → falls through to GOOGLE_DRIVE_ROOT_FOLDER_ID → existing
-// HPD files stay where they are.
-async function getRootFolderId(): Promise<string> {
-  const fallback = process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID!;
-  try {
-    const { getActiveCompany } = await import("./company");
-    const company = await getActiveCompany();
-    return (company as any).drive_folder_id || fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-// Find or create a subfolder inside a parent folder
-async function findOrCreateFolder(name: string, parentId: string): Promise<string> {
-  const drive = getDrive();
-  // Search for existing folder
-  const res = await drive.files.list({
-    q: `name='${name.replace(/'/g, "\\'")}' and '${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
-    fields: "files(id,name)",
-    spaces: "drive",
-  });
-  if (res.data.files && res.data.files.length > 0) {
-    return res.data.files[0].id!;
-  }
-  // Create folder
-  const folder = await drive.files.create({
-    requestBody: {
-      name,
-      mimeType: "application/vnd.google-apps.folder",
-      parents: [parentId],
-    },
-    fields: "id",
-  });
-  return folder.data.id!;
-}
-
-// Build the full folder path: Root / Client Name / Project Title / Item Name
+// Root / Client Name / Project Title / Item Name, via THE race-safe
+// find-or-create in lib/drive-token (one implementation, Dec 15 2026).
 export async function getItemFolderId(
   clientName: string,
   projectTitle: string,
   itemName: string
 ): Promise<string> {
-  const root = await getRootFolderId();
-  const clientFolder = await findOrCreateFolder(clientName, root);
-  const projectFolder = await findOrCreateFolder(projectTitle, clientFolder);
-  const itemFolder = await findOrCreateFolder(itemName, projectFolder);
-  return itemFolder;
+  const { getDriveToken, getItemFolderIdDirect } = await import("./drive-token");
+  return getItemFolderIdDirect(await getDriveToken(), clientName, projectTitle, itemName);
 }
 
 // Upload a file to the item folder, return file ID and web link

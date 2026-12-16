@@ -43,38 +43,78 @@ export async function getTenantRootFolderId(): Promise<string> {
   }
 }
 
-// Find or create a folder, using the token directly via REST API
-async function findOrCreateFolder(token: string, name: string, parentId: string): Promise<string> {
-  // Search for existing
-  const q = encodeURIComponent(`name='${name.replace(/'/g, "\\'")}' and '${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`);
-  const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&spaces=drive`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const searchData = await searchRes.json();
-  if (searchData.files?.length > 0) return searchData.files[0].id;
+// THE find-or-create for every OpsHub folder (the googleapis copies in
+// google-drive / drive-cleanup were folded in here, Dec 15 2026).
+//
+// Race-safe. Several uploads at once each saw no client folder and each made
+// one: Cody Webster ended up with three (Nov 24 2026, line-sheet batch). Now:
+//   - same-process callers share one in-flight lookup per parent + name;
+//   - across processes, a creator re-lists after creating and everyone
+//     converges on the OLDEST same-name folder; a losing creator trashes the
+//     empty folder it just made;
+//   - lookups prefer the oldest match, so any duplicate that slips through
+//     stops receiving files.
+const DRIVE = "https://www.googleapis.com/drive/v3/files";
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+const inflightFolders = new Map<string, Promise<string>>();
 
-  // No exact match — before creating, match on the TRIMMED, case-folded
-  // name. A client folder named "Sike Ops " (trailing space, 2023) missed
-  // the exact search and the app minted a second "Sike Ops" beside it; the
-  // Shopify import + Studio landed there while the art stayed in the first
-  // (Sep 17 2026). Folders get renamed by people; this keeps one per client.
+type FolderRow = { id: string; name: string; createdTime: string };
+const oldestFirst = (a: FolderRow, b: FolderRow) => a.createdTime.localeCompare(b.createdTime) || a.id.localeCompare(b.id);
+
+// Every folder under parent whose TRIMMED, case-folded name matches, oldest
+// first. Loose on purpose: a client folder named "Sike Ops " (trailing space,
+// 2023) missed an exact search and a second "Sike Ops" got minted (Sep 17 2026).
+async function sameNameFolders(token: string, name: string, parentId: string): Promise<FolderRow[]> {
   const want = name.trim().toLowerCase();
-  const lq = encodeURIComponent(`'${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`);
-  const listRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${lq}&fields=files(id,name)&pageSize=1000&spaces=drive`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const listData = await listRes.json();
-  const loose = (listData.files || []).find((f: { id: string; name: string }) => String(f.name).trim().toLowerCase() === want);
-  if (loose) return loose.id;
+  const q = encodeURIComponent(`'${parentId}' in parents and mimeType='${FOLDER_MIME}' and trashed=false`);
+  const out: FolderRow[] = [];
+  let pageToken = "";
+  do {
+    const res = await fetch(`${DRIVE}?q=${q}&fields=nextPageToken,files(id,name,createdTime)&pageSize=1000&spaces=drive${pageToken ? `&pageToken=${pageToken}` : ""}`, { headers: { Authorization: `Bearer ${token}` } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(`Drive folder lookup failed: ${data?.error?.message || res.status}`);
+    for (const f of (data.files || []) as FolderRow[]) if (String(f.name).trim().toLowerCase() === want) out.push(f);
+    pageToken = data.nextPageToken || "";
+  } while (pageToken);
+  return out.sort(oldestFirst);
+}
 
-  // Create
-  const createRes = await fetch("https://www.googleapis.com/drive/v3/files", {
+async function findOrCreateFolderOnce(token: string, name: string, parentId: string): Promise<string> {
+  const found = await sameNameFolders(token, name, parentId);
+  if (found.length) return found[0].id;
+
+  const createRes = await fetch(DRIVE, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", parents: [parentId] }),
+    body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: [parentId] }),
   });
-  const createData = await createRes.json();
-  return createData.id;
+  const created = await createRes.json();
+  if (!createRes.ok || !created?.id) throw new Error(`Drive folder create failed: ${created?.error?.message || createRes.status}`);
+
+  // Converge: give a concurrent creator's folder a moment to show up in
+  // listings, then keep the oldest. Ours is brand new and empty (nothing has
+  // its id yet), so trashing it loses nothing.
+  await new Promise(r => setTimeout(r, 600));
+  const all = await sameNameFolders(token, name, parentId).catch(() => [] as FolderRow[]);
+  const winner = all[0];
+  if (winner && winner.id !== created.id) {
+    await fetch(`${DRIVE}/${created.id}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ trashed: true }),
+    }).catch(() => {});
+    return winner.id;
+  }
+  return created.id;
+}
+
+export function findOrCreateFolder(token: string, name: string, parentId: string): Promise<string> {
+  const key = `${parentId}\u0000${name.trim().toLowerCase()}`;
+  const hit = inflightFolders.get(key);
+  if (hit) return hit;
+  const p = findOrCreateFolderOnce(token, name, parentId).finally(() => inflightFolders.delete(key));
+  inflightFolders.set(key, p);
+  return p;
 }
 
 // Returns true if the folder exists, isn't trashed, and we can read it.

@@ -40,24 +40,6 @@ export async function findFolder(name: string, parentId: string): Promise<string
 }
 
 /**
- * Find or create a folder inside a parent.
- */
-async function findOrCreateFolder(name: string, parentId: string): Promise<string> {
-  const existing = await findFolder(name, parentId);
-  if (existing) return existing;
-  const drive = getDrive();
-  const folder = await drive.files.create({
-    requestBody: {
-      name,
-      mimeType: "application/vnd.google-apps.folder",
-      parents: [parentId],
-    },
-    fields: "id",
-  });
-  return folder.data.id!;
-}
-
-/**
  * Rename a Drive folder.
  */
 export async function renameFolder(folderId: string, newName: string): Promise<void> {
