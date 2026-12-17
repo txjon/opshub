@@ -2350,8 +2350,10 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
               its own follows the job route above. */}
           {(() => {
             const live = items.filter((x: any) => !x.archived_at);
-            if (live.length < 2) return null;
             const own = live.filter((x: any) => x.shipping_route && x.shipping_route !== route).length;
+            // One item normally just follows the job route, but an override it
+            // already carries must stay visible and fixable.
+            if (live.length < 2 && !own) return null;
             const dest = (r: string) => r === "drop_ship" ? "vendor → client" : r === "ship_through" ? "vendor → HPD → client" : r === "stage" ? "vendor → HPD → webstore" : "route not set";
             return (
               <div style={{ marginTop: 14 }}>
