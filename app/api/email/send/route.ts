@@ -237,8 +237,33 @@ export async function POST(req: NextRequest) {
     // Applies to both HPD and IHM; fromProduction is tenant-resolved.
     const productionBcc = (type === "po") ? fromProduction : null;
 
+    // A PO re-send goes INTO the vendor's existing thread, not a new one.
+    // The Gmail poller stores each inbound reply's RFC Message-ID
+    // (email_messages.resend_message_id, "<...>"), so the newest reply on this
+    // job with the same subject is the message we answer: In-Reply-To +
+    // References point at it and the subject becomes "Re: ...". That is what
+    // Gmail and Outlook thread on. No reply on file = a fresh email, as before.
+    let threadReplyTo: string | null = null;
+    if (type === "po") {
+      try {
+        const norm = (t: string) => String(t || "").replace(/^\s*((re|fw|fwd)\s*:\s*)+/i, "").replace(/\s+/g, " ").trim().toLowerCase();
+        const want = norm(defaultSubject);
+        const admin = createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+        const { data: inbound }: any = await admin.from("email_messages")
+          .select("subject, resend_message_id, created_at")
+          .eq("job_id", jobId).eq("direction", "inbound")
+          .order("created_at", { ascending: false }).limit(50);
+        const hit = (inbound || []).find((m: any) => norm(m.subject) === want && /^<.+>$/.test(String(m.resend_message_id || "").trim()));
+        if (hit) {
+          threadReplyTo = String(hit.resend_message_id).trim();
+          defaultSubject = /^re\s*:/i.test(defaultSubject) ? defaultSubject : `Re: ${defaultSubject}`;
+        }
+      } catch { /* threading is a nicety; never block the send */ }
+    }
+
     // Send via Resend
     const { data, error } = await resend.emails.send({
+      ...(threadReplyTo ? { headers: { "In-Reply-To": threadReplyTo, "References": threadReplyTo } } : {}),
       from: fromAddress,
       to: recipientEmail,
       ...(ccEmails?.length > 0 ? { cc: ccEmails } : {}),
@@ -367,6 +392,7 @@ export async function POST(req: NextRequest) {
           ? `Friendly reminder: invoice attached (${filename})\n\nA gentle nudge that the attached invoice is still open. Reply or call if you have questions; if it's already been paid, please disregard.`
           : `${type} attached (${filename})`,
         resend_message_id: data?.id || null,
+        ...(threadReplyTo ? { in_reply_to: threadReplyTo } : {}),
         ...(sentPdf ? { attachments: [sentPdf] } : {}),
       });
       // Save sent timestamps for dashboard follow-up tracking
