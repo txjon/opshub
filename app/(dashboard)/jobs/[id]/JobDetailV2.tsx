@@ -2222,7 +2222,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
           content scrolling underneath; buttons on card bg + white text so
           they read as controls, not ghost outlines. */}
       <div style={{ position: "sticky", top: 0, zIndex: 20, background: T.bg, boxShadow: `0 -28px 0 0 ${T.bg}`, display: "flex", gap: 8, padding: "12px 0", margin: "8px 0 6px", borderBottom: `1px solid ${T.border}`, overflowX: "auto" }}>
-        {[["products", "Products & Costing"], ["client", "Approvals & Billing"], ["production", "Purchasing & Production"], ["logistics", "Logistics"]].map(([id, label]) => (
+        {[["products", "Products & Costing"], ["logistics", "Logistics"], ["client", "Approvals & Billing"], ["production", "Purchasing & Production"]].map(([id, label]) => (
           <a key={id} href={"#" + id} onClick={() => setOpen(o => ({ ...o, [id]: true }))}
             onMouseEnter={e => { e.currentTarget.style.borderColor = T.accent; e.currentTarget.style.background = T.surface; }}
             onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.background = T.card; }}
@@ -2294,6 +2294,82 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
           </div>
         </>
       ))}
+
+      {/* LOGISTICS */}
+      {block("logistics", beyond(phase, ["receiving", "fulfillment", "complete"]) ? "now" : "todo", "Logistics",
+        `${ROUTE_LABEL[route] || "route not set"} — ${phase === "receiving" ? "receiving" : phase === "fulfillment" ? "fulfillment" : "waiting on production"}`, (
+        <div>
+          {tip(<><b style={{ color: T.text }}>Where the goods go after the decorator.</b> The route decides the ship-to on every PO: drop ship goes straight to the client, ship-through and stage come to the HPD warehouse first (some vendors always ship to us regardless — set on the decorator). Receiving, staging, and outbound shipping happen on the warehouse boards; this section shows the truth of where things stand plus the packing slips.</>)}
+          {/* One row, three cards: route → where the vendor ships → what happens next.
+              The third card is ROUTE-SPECIFIC: stage goods never go to the client's
+              address — they're staged at HPD and fulfilled to end customers via the
+              webstore — so that card explains the flow instead of showing an address. */}
+          {(() => {
+            const card = (label: string, body: React.ReactNode, accent?: string) => (
+              <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 10, padding: "10px 12px", minWidth: 0, boxShadow: accent ? `inset 3px 0 0 ${accent}` : "none" }}>
+                <div style={{ ...wlbl, marginBottom: 6 }}>{label}</div>
+                <div style={{ fontSize: 13, lineHeight: 1.4 }}>{body}</div>
+              </div>
+            );
+            const addr = (a: string | null) => a ? addrLines(a).map((l, i) => <div key={i} style={{ fontWeight: 700 }}>{l}</div>) : <span style={{ color: T.amber }}>No address on file</span>;
+            const third = route === "drop_ship"
+              ? null
+              : route === "stage"
+                ? card("Then", <>
+                    <div style={{ fontWeight: 700 }}>Staged at HPD · fulfilled from the webstore</div>
+                    <div style={{ color: T.muted, fontSize: 12, marginTop: 3 }}>Received, counted, keyed into Shopify; ShipStation ships each order to the end customer. Nothing goes to the client's address.</div>
+                  </>)
+                : route === "ship_through"
+                  ? card("Then forwarded to (client)", addr(clientAddr))
+                  : null;
+            return (
+              <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : (third ? "minmax(200px, 0.9fr) 1fr 1fr" : "minmax(200px, 0.9fr) 1fr"), gap: 10, marginTop: 4 }}>
+                {card("Shipping route", <>
+                  <select value={route || ""} onChange={e => saveRoute(e.target.value)} style={{ ...field, padding: "7px 9px", fontSize: 12.5 }}>
+                    <option value="">— set route —</option>
+                    {/* tenant allow-list (DMD = ship_through only) — same as classic */}
+                    {clientShippingRoutes().includes("drop_ship") && <option value="drop_ship">Drop ship · vendor → client</option>}
+                    {clientShippingRoutes().includes("ship_through") && <option value="ship_through">Ship-through · vendor → HPD → client</option>}
+                    {clientShippingRoutes().includes("stage") && <option value="stage">Stage · vendor → HPD → webstore</option>}
+                    {route && !clientShippingRoutes().includes(route) && <option value={route}>{route}</option>}
+                  </select>
+                  <div style={{ fontSize: 11, color: T.muted, marginTop: 6 }}>
+                    {route === "drop_ship" ? "Vendor ships direct to the client. Vendors with a default route to HPD still land with us (set per decorator)."
+                      : route === "stage" ? "Goods land at HPD and stay — this is a webstore drop, not a client delivery."
+                      : route === "ship_through" ? "Goods land at HPD first, then forward to the client."
+                      : "Sets the ship-to on every PO and the post-decorator flow."}
+                  </div>
+                </>, route ? undefined : T.amber)}
+                {card(route === "drop_ship" ? "Vendor ships to (client)" : "Vendor ships to (HPD)", addr(address))}
+                {third}
+              </div>
+            );
+          })()}
+          {/* Destinations: the project's ship-to (client address book) + per-item
+              per-size split across addresses. Mig 180. */}
+          <DestinationsPanel jobId={job.id} clientId={job.client_id || null} route={route} shipToLocationId={job.ship_to_location_id || null}
+            shipAttn={job.ship_attn || null} clientPoNumber={tm.client_po_number || null}
+            items={items.map((x: any) => ({ id: x.id, name: x.name, qtys: x.qtys || {} }))} isMobile={isMobile}
+            onShipToChange={(st) => { setShipTo(st); setJob((j: any) => ({ ...j, ship_to_location_id: st.locationId, ship_attn: st.attn })); }}
+            onError={failed} />
+          {/* packing slips — frozen per outbound shipment, or the live job-level slip */}
+          {(() => {
+            const hasShipping = items.some((x: any) => x.ship_tracking || x.received_at_hpd || x.pipeline_stage === "shipped");
+            if (!forwardSlips.length && !hasShipping) return null;
+            return (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", padding: "12px 0 2px" }}>
+                <span style={wlbl}>Packing slips</span>
+                {forwardSlips.length > 0
+                  ? forwardSlips.map((s, i) => (
+                    <a key={s.id} href={`/api/pdf/packing-slip/${job.id}?shipment=${s.id}`} target="_blank" rel="noreferrer" style={previewBtn}>
+                      Slip · {s.tracking || i + 1}
+                    </a>))
+                  : <a href={`/api/pdf/packing-slip/${job.id}`} target="_blank" rel="noreferrer" style={previewBtn}>Packing slip</a>}
+              </div>
+            );
+          })()}
+        </div>
+      ), true)}
 
       {/* CLIENT */}
       {block("client", tm.change_request || flags.grew ? "warn" : flags.approved ? "done" : "todo", "Approvals & Billing",
@@ -2846,82 +2922,6 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
           </div>
         </div>
       ))}
-
-      {/* LOGISTICS */}
-      {block("logistics", beyond(phase, ["receiving", "fulfillment", "complete"]) ? "now" : "todo", "Logistics",
-        `${ROUTE_LABEL[route] || "route not set"} — ${phase === "receiving" ? "receiving" : phase === "fulfillment" ? "fulfillment" : "waiting on production"}`, (
-        <div>
-          {tip(<><b style={{ color: T.text }}>Where the goods go after the decorator.</b> The route decides the ship-to on every PO: drop ship goes straight to the client, ship-through and stage come to the HPD warehouse first (some vendors always ship to us regardless — set on the decorator). Receiving, staging, and outbound shipping happen on the warehouse boards; this section shows the truth of where things stand plus the packing slips.</>)}
-          {/* One row, three cards: route → where the vendor ships → what happens next.
-              The third card is ROUTE-SPECIFIC: stage goods never go to the client's
-              address — they're staged at HPD and fulfilled to end customers via the
-              webstore — so that card explains the flow instead of showing an address. */}
-          {(() => {
-            const card = (label: string, body: React.ReactNode, accent?: string) => (
-              <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 10, padding: "10px 12px", minWidth: 0, boxShadow: accent ? `inset 3px 0 0 ${accent}` : "none" }}>
-                <div style={{ ...wlbl, marginBottom: 6 }}>{label}</div>
-                <div style={{ fontSize: 13, lineHeight: 1.4 }}>{body}</div>
-              </div>
-            );
-            const addr = (a: string | null) => a ? addrLines(a).map((l, i) => <div key={i} style={{ fontWeight: 700 }}>{l}</div>) : <span style={{ color: T.amber }}>No address on file</span>;
-            const third = route === "drop_ship"
-              ? null
-              : route === "stage"
-                ? card("Then", <>
-                    <div style={{ fontWeight: 700 }}>Staged at HPD · fulfilled from the webstore</div>
-                    <div style={{ color: T.muted, fontSize: 12, marginTop: 3 }}>Received, counted, keyed into Shopify; ShipStation ships each order to the end customer. Nothing goes to the client's address.</div>
-                  </>)
-                : route === "ship_through"
-                  ? card("Then forwarded to (client)", addr(clientAddr))
-                  : null;
-            return (
-              <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : (third ? "minmax(200px, 0.9fr) 1fr 1fr" : "minmax(200px, 0.9fr) 1fr"), gap: 10, marginTop: 4 }}>
-                {card("Shipping route", <>
-                  <select value={route || ""} onChange={e => saveRoute(e.target.value)} style={{ ...field, padding: "7px 9px", fontSize: 12.5 }}>
-                    <option value="">— set route —</option>
-                    {/* tenant allow-list (DMD = ship_through only) — same as classic */}
-                    {clientShippingRoutes().includes("drop_ship") && <option value="drop_ship">Drop ship · vendor → client</option>}
-                    {clientShippingRoutes().includes("ship_through") && <option value="ship_through">Ship-through · vendor → HPD → client</option>}
-                    {clientShippingRoutes().includes("stage") && <option value="stage">Stage · vendor → HPD → webstore</option>}
-                    {route && !clientShippingRoutes().includes(route) && <option value={route}>{route}</option>}
-                  </select>
-                  <div style={{ fontSize: 11, color: T.muted, marginTop: 6 }}>
-                    {route === "drop_ship" ? "Vendor ships direct to the client. Vendors with a default route to HPD still land with us (set per decorator)."
-                      : route === "stage" ? "Goods land at HPD and stay — this is a webstore drop, not a client delivery."
-                      : route === "ship_through" ? "Goods land at HPD first, then forward to the client."
-                      : "Sets the ship-to on every PO and the post-decorator flow."}
-                  </div>
-                </>, route ? undefined : T.amber)}
-                {card(route === "drop_ship" ? "Vendor ships to (client)" : "Vendor ships to (HPD)", addr(address))}
-                {third}
-              </div>
-            );
-          })()}
-          {/* Destinations: the project's ship-to (client address book) + per-item
-              per-size split across addresses. Mig 180. */}
-          <DestinationsPanel jobId={job.id} clientId={job.client_id || null} route={route} shipToLocationId={job.ship_to_location_id || null}
-            shipAttn={job.ship_attn || null} clientPoNumber={tm.client_po_number || null}
-            items={items.map((x: any) => ({ id: x.id, name: x.name, qtys: x.qtys || {} }))} isMobile={isMobile}
-            onShipToChange={(st) => { setShipTo(st); setJob((j: any) => ({ ...j, ship_to_location_id: st.locationId, ship_attn: st.attn })); }}
-            onError={failed} />
-          {/* packing slips — frozen per outbound shipment, or the live job-level slip */}
-          {(() => {
-            const hasShipping = items.some((x: any) => x.ship_tracking || x.received_at_hpd || x.pipeline_stage === "shipped");
-            if (!forwardSlips.length && !hasShipping) return null;
-            return (
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", padding: "12px 0 2px" }}>
-                <span style={wlbl}>Packing slips</span>
-                {forwardSlips.length > 0
-                  ? forwardSlips.map((s, i) => (
-                    <a key={s.id} href={`/api/pdf/packing-slip/${job.id}?shipment=${s.id}`} target="_blank" rel="noreferrer" style={previewBtn}>
-                      Slip · {s.tracking || i + 1}
-                    </a>))
-                  : <a href={`/api/pdf/packing-slip/${job.id}`} target="_blank" rel="noreferrer" style={previewBtn}>Packing slip</a>}
-              </div>
-            );
-          })()}
-        </div>
-      ), true)}
 
       {/* ACTIVITY */}
       {block("activity", "done", "Activity",
