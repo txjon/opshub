@@ -15,6 +15,7 @@ import { PAYMENT_NOTICE } from "@/lib/order-terms";
 import { PackageApproval } from "@/components/portal/PackageApproval";
 import { itemClientPhase, CLIENT_RAIL, orderRailIndex, type ClientTone } from "@/lib/portal/client-phase";
 import ProofDocView from "@/components/ProofDocView";
+import { PROOF_DISCLAIMER } from "@/lib/proof-client";
 import { font as PROOF_FONT, mono as PROOF_MONO } from "@/lib/theme";
 import { termsVariantForSlug } from "@/lib/order-terms";
 
@@ -409,7 +410,11 @@ export function OrderExperience({ data, token, onAction }: {
               })()}
               {/* The FORMAL proof document — same renderer as our side + the PDF, from
                   items.proof_spec (read-only). */}
-              {it.proofSpec ? (
+              {/* A proof document only when there IS one. An item marked "no proof
+                  needed", or one whose spec is an empty shell (no print
+                  locations), showed a blank proof: "No print locations yet",
+                  "Locations 0". It gets the mockup and the approval text. */}
+              {it.proofSpec && !it.noProofNeeded && (it.proofSpec.locations || []).length > 0 ? (
                 <div style={{ background: "#fff", padding: "4px 20px 6px" }}>
                   <ProofDocView
                     spec={it.proofSpec}
@@ -421,8 +426,12 @@ export function OrderExperience({ data, token, onAction }: {
                   />
                 </div>
               ) : (
-                <div style={{ background: "#fff", padding: "16px" }}>
+                <div style={{ background: "#fff", padding: "16px 24px 6px" }}>
                   {m && <img src={thumbSrc(m.driveFileId, 1200)} alt="" style={{ width: "100%", maxHeight: "58vh", objectFit: "contain", display: "block", margin: "0 auto" }} />}
+                  <div style={{ marginTop: 14 }}>
+                    <div style={{ fontSize: 9, fontWeight: 800, color: "#a0a0ad", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 5, fontFamily: PROOF_FONT }}>Approval</div>
+                    <div style={{ fontSize: 11, color: "#6b6b78", lineHeight: 1.5, fontFamily: PROOF_FONT }}>{PROOF_DISCLAIMER}</div>
+                  </div>
                 </div>
               )}
               {/* Order line — white, larger black type to match the document. No status. */}

@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useConfirm } from "@/components/useConfirm";
 import { uploadToDrive, registerFileInDb } from "@/lib/drive-upload-client";
-import { deriveProofSummary, PROOF_RENDERER_VERSION, isTagLoc } from "@/lib/proof-client";
+import { deriveProofSummary, PROOF_RENDERER_VERSION, isTagLoc, PROOF_DISCLAIMER } from "@/lib/proof-client";
 import { computeMockupLayout, mockupFrameAspect } from "@/lib/mockup-crop";
 import ProofDocView from "@/components/ProofDocView";
 import { useClientBranding } from "@/lib/branding-client";
@@ -266,10 +266,9 @@ function activePsdFiles(files) {
 // Tag prints are almost always one ink (black / grey / white). Remember the
 // last ink used across proofs (localStorage) so "+ Tag" pre-colors its size
 // chips and a batch of proofs doesn't need re-coloring one size at a time.
-// Placeholder approval disclaimer — wording NOT finalized (Jon 2026-07-19).
-// Editable per proof; carried on proof_spec.disclaimer. TODO: make this a
-// company-level default once the legal wording is locked.
-const DEFAULT_DISCLAIMER = "This proof is provided for your review and approval prior to production. Please review all artwork, spelling, ink colors, print placement, and garment sizing carefully: approval authorizes production exactly as shown. Colors are reproduced as accurately as the display and printing process allow and may vary from the final printed inks; refer to Pantone references for precise color matching. Production timelines commence upon written approval, and changes requested thereafter may affect pricing and delivery.";
+// The approval disclaimer lives in lib/proof-client (PROOF_DISCLAIMER) so the
+// client hub can show it on items that have no proof document.
+const DEFAULT_DISCLAIMER = PROOF_DISCLAIMER;
 
 const TAG_INK_KEY = "opshub_last_tag_ink";
 const getLastTagInk = () => { try { return (typeof localStorage !== "undefined" && localStorage.getItem(TAG_INK_KEY)) || "#000000"; } catch { return "#000000"; } };
