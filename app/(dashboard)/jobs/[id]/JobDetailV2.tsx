@@ -172,6 +172,15 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
   }, [job?.id]);
   useEffect(() => { setLocalContacts(contacts); }, [contacts]);
   const locked = isCostingLocked(job);
+  // Revise COSTS on an invoiced job without touching what was invoiced (Dec
+  // 2026: ICON re-quoted screens on HPD-2612-019 after the invoice went out).
+  // Every cost edit re-derives sell from cost + margin, so opening costs alone
+  // would have moved the invoiced prices. Entering this mode pins each item's
+  // sell at its current value (costProd.sellOverride, the existing invoice-truth
+  // control) and then lets decoration, blank and shipping-buffer COSTS change.
+  // Margin, qty, names and prices stay locked; only the margin moves.
+  const [costRevise, setCostRevise] = useState(false);
+  const costsLocked = locked && !costRevise;
 
   // Decorator pricing → printers map, for the shared cost engine (decoration cost).
   const [printers, setPrinters] = useState<Record<string, any>>({});
@@ -1802,7 +1811,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
   // Per-item shipping buffer override (costProd.shipRate) — rides the same deco
   // overlay + flush (which recomputes sell). Blank = auto by garment type.
   const saveShipRate = (item: any, raw: string) => {
-    if (isCostingLocked(job)) return;
+    if (costsLocked) return;
     const v = raw === "" ? null : (parseFloat(String(raw).replace(/[^0-9.]/g, "")) || 0);
     const next: any = { ...assemble(item) };
     if (v == null) delete next.shipRate; else next.shipRate = v;
@@ -1917,6 +1926,19 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
       refreshFinancials();
     } catch (e) { failed("Recompute-all failed — not saved", e); }
   };
+  const toggleCostRevise = () => {
+    if (costRevise) { setCostRevise(false); logJobActivity(job.id, "Cost revision closed"); return; }
+    // Pin every item's sell where no override exists yet. A $0/blank sell is
+    // left alone: there is no invoiced price to protect.
+    setCostProdsFn((all: any[]) => all.map((cp: any, idx: number) => {
+      const it = items[idx];
+      if (!it || (cp.sellOverride != null && cp.sellOverride !== "")) return cp;
+      const sell = Number(it.sell_per_unit) || 0;
+      return sell > 0 ? { ...cp, sellOverride: sell } : cp;
+    }));
+    setCostRevise(true);
+    logJobActivity(job.id, "Costs opened for revision · invoiced prices pinned");
+  };
   const toggleUnlock = async () => {
     const unlocked = !job?.type_meta?.costing_unlocked;
     setJob((j: any) => ({ ...j, type_meta: { ...(j.type_meta || {}), costing_unlocked: unlocked } }));
@@ -1932,7 +1954,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
   // size at a time; cost_per_unit re-derives as the avg of the >0 per-size
   // costs (same formula as CostingTab save + applyBlankToItem).
   const saveBlankSizeCost = async (item: any, sz: string, raw: string) => {
-    if (isCostingLocked(job)) return;
+    if (costsLocked) return;
     const val = raw === "" ? 0 : parseFloat(String(raw).replace(/[^0-9.]/g, "")) || 0;
     const prevVal = Number((item.blank_costs || {})[sz] ?? item.cost_per_unit ?? 0);
     if (val === prevVal) return;
@@ -2077,6 +2099,12 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                       </>
                     )}
                   </div>
+                  {isCommitted && locked && (
+                    <button onClick={toggleCostRevise} title={costRevise ? "Close cost revision" : "Change decoration, blank and shipping costs. Each item's price stays at what was invoiced; only the margin moves."}
+                      style={{ fontSize: 11, fontWeight: 800, padding: "6px 13px", borderRadius: 999, border: `1px solid ${costRevise ? T.amber : T.border}`, background: costRevise ? T.amber : T.card, color: costRevise ? "#0a0a0a" : T.text, cursor: "pointer", fontFamily: font }}>
+                      {costRevise ? "Done revising costs" : "Revise costs"}
+                    </button>
+                  )}
                   {isCommitted && (
                     <button onClick={toggleUnlock} style={{ fontSize: 11, fontWeight: 800, padding: "6px 13px", borderRadius: 999, border: `1px solid ${locked ? T.amber : T.border}`, background: locked ? T.amber : T.card, color: locked ? "#0a0a0a" : T.text, cursor: "pointer", fontFamily: font }}>{locked ? "🔒 Pricing locked · unlock to revise" : "Re-lock pricing"}</button>
                   )}
@@ -3157,7 +3185,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                         {/* decoration engine — DecorationPanel fed the full assembled array so
                             share groups (A–J / T1–T10) + qty tiers compute across items. */}
                         <div style={{ marginTop: 16 }}>
-                          <DecorationPanel p={allAssembled[wsIndex!]} i={wsIndex!} costProds={allAssembled} PRINTERS={printers} decoratorRecords={decoratorRecords} updateProd={updateProd} setCostProds={setCostProdsFn} lookupPrintPrice={lookupPrint} lookupTagPrice={lookupTag} costingLocked={locked} hideVendorApplyAll flush
+                          <DecorationPanel p={allAssembled[wsIndex!]} i={wsIndex!} costProds={allAssembled} PRINTERS={printers} decoratorRecords={decoratorRecords} updateProd={updateProd} setCostProds={setCostProdsFn} lookupPrintPrice={lookupPrint} lookupTagPrice={lookupTag} costingLocked={costsLocked} hideVendorApplyAll flush
                             headerExtra={!locked ? (
                               <button onClick={() => pullFromPsds(true)} disabled={pullingPsds} title="Seed print locations + color counts from uploaded PSDs (only items with no locations yet)"
                                 style={{ ...ghostBtn, padding: "4px 11px", fontSize: 11, opacity: pullingPsds ? 0.6 : 1 }}>{pullingPsds ? "Pulling…" : "Pull from PSDs"}</button>
@@ -3185,10 +3213,10 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                                 return (
                                   <div key={it.id + ":bcs:" + sz + ":" + v} style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "center" }}>
                                     <span style={{ fontSize: 10, fontWeight: 800, color: T.muted, fontFamily: mono }}>{sz}</span>
-                                    <input type="text" inputMode="decimal" defaultValue={v ? v.toFixed(2) : ""} placeholder="0.00" readOnly={locked}
+                                    <input type="text" inputMode="decimal" defaultValue={v ? v.toFixed(2) : ""} placeholder="0.00" readOnly={costsLocked}
                                       onFocus={e => e.target.select()} onBlur={e => saveBlankSizeCost(it, sz, e.target.value)}
                                       onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-                                      style={{ width: 62, textAlign: "center", padding: "7px 5px", borderRadius: 8, border: `1px solid ${T.border}`, background: T.card, color: locked ? T.muted : T.text, fontSize: 12.5, fontWeight: 700, fontFamily: mono, outline: "none" }} />
+                                      style={{ width: 62, textAlign: "center", padding: "7px 5px", borderRadius: 8, border: `1px solid ${T.border}`, background: T.card, color: costsLocked ? T.muted : T.text, fontSize: 12.5, fontWeight: 700, fontFamily: mono, outline: "none" }} />
                                   </div>
                                 );
                               })}
@@ -3199,9 +3227,9 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                             <span style={{ ...wlbl, display: "block", marginBottom: 5 }}>Shipping buffer / unit <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0, color: T.faint }}>· blank = auto by garment</span></span>
                             <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                               <span style={{ fontSize: 13, color: T.faint }}>$</span>
-                              <input key={it.id + ":sr:" + (cp.shipRate ?? "")} defaultValue={cp.shipRate != null && cp.shipRate !== "" ? Number(cp.shipRate).toFixed(2) : ""} placeholder={"auto · $" + effectiveShipRate(allAssembled[wsIndex!]).toFixed(2)} inputMode="decimal" readOnly={locked}
+                              <input key={it.id + ":sr:" + (cp.shipRate ?? "")} defaultValue={cp.shipRate != null && cp.shipRate !== "" ? Number(cp.shipRate).toFixed(2) : ""} placeholder={"auto · $" + effectiveShipRate(allAssembled[wsIndex!]).toFixed(2)} inputMode="decimal" readOnly={costsLocked}
                                 onBlur={e => saveShipRate(it, e.target.value)}
-                                style={{ flex: 1, padding: "9px 11px", borderRadius: 8, border: `1px solid ${T.border}`, background: T.card, color: locked ? T.muted : T.text, fontSize: 14, fontWeight: 700, fontFamily: mono, outline: "none" }} />
+                                style={{ flex: 1, padding: "9px 11px", borderRadius: 8, border: `1px solid ${T.border}`, background: T.card, color: costsLocked ? T.muted : T.text, fontSize: 14, fontWeight: 700, fontFamily: mono, outline: "none" }} />
                             </div>
                           </label>
                         </div>
