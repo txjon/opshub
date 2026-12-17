@@ -264,7 +264,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
     // (PSD drop / pickers) must keep their files across reloads.
     const ids = (itemsRef.current || itemsProp || []).map((i: any) => i.id).filter(Boolean);
     if (!ids.length) return;
-    createClient().from("proof_versions").select("id, item_id, version, state, approved_at, sent_at, mockup_drive_file_id")
+    createClient().from("proof_versions").select("id, item_id, version, state, approved_at, approval_source, sent_at, mockup_drive_file_id")
       .in("item_id", ids).in("state", ["approved", "sent", "draft"]).is("superseded_at", null)
       .order("version", { ascending: false })
       .then(({ data }: any) => {
@@ -478,7 +478,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
           .eq("item_id", itemId).eq("state", "approved").is("superseded_at", null);
       }
       const [{ data: v }, { data: fresh }]: any = await Promise.all([
-        sb.from("proof_versions").select("id, item_id, version, state, approved_at, sent_at, mockup_drive_file_id")
+        sb.from("proof_versions").select("id, item_id, version, state, approved_at, approval_source, sent_at, mockup_drive_file_id")
           .eq("item_id", itemId).is("superseded_at", null).order("version", { ascending: false }).limit(1),
         sb.from("item_files").select(FILE_COLS).eq("item_id", itemId).is("superseded_at", null).order("created_at"),
       ]);
@@ -1168,7 +1168,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
         setItems(prev => prev.map(x => sentIds.includes(x.id) ? { ...x, proof_sent_at: nowP } : x));
         // Pull the stamped versions back so the item lines read 'sent' at once.
         const { data: fresh }: any = await createClient().from("proof_versions")
-          .select("id, item_id, version, state, approved_at, sent_at, mockup_drive_file_id")
+          .select("id, item_id, version, state, approved_at, approval_source, sent_at, mockup_drive_file_id")
           .in("item_id", sentIds).is("superseded_at", null).order("version", { ascending: false });
         if (fresh) setProofByItem(m => { const next = { ...m }; for (const v of fresh) if (!next[v.item_id] || next[v.item_id].version < v.version) next[v.item_id] = v; return next; });
       }
@@ -3340,7 +3340,18 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                           }
                           const has = !!it.proof_spec || !!proofByItem[it.id];
                           if (has) {
-                            return <button onClick={() => { setProofMode("edit"); setProofItemId(it.id); }} style={ghostBtn}>Edit proof</button>;
+                            // "No proof needed" sits beside Edit proof too: a reorder
+                            // copies the original order's proof onto items that need
+                            // none (HPD-2612-028). Not offered once the CLIENT has
+                            // signed the proof: that sign-off is the record.
+                            const pv = proofByItem[it.id];
+                            const clientSigned = pv?.state === "approved" && (pv?.approval_source || "client") === "client";
+                            return (
+                              <>
+                                <button onClick={() => { setProofMode("edit"); setProofItemId(it.id); }} style={ghostBtn}>Edit proof</button>
+                                {!clientSigned && <button onClick={() => setStatus("n_a", `${it.name} marked no proof needed`)} style={ghostBtn}>No proof needed</button>}
+                              </>
+                            );
                           }
                           const mockupFile = files.find((f: any) => f.stage === "mockup") || files.find((f: any) => f.file_name?.toLowerCase().includes("mockup"));
                           return (
@@ -3383,7 +3394,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                           setItems(prev => prev.map(x => x.id === it.id ? { ...x, artwork_status: next } : x));
                           if (next === "approved") {
                             try { await fetch(`/api/items/${it.id}/proof/approve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: "internal" }) }); } catch { /* status still saved */ }
-                            const { data: v }: any = await createClient().from("proof_versions").select("id, item_id, version, state, approved_at, sent_at, mockup_drive_file_id").eq("item_id", it.id).is("superseded_at", null).order("version", { ascending: false }).limit(1);
+                            const { data: v }: any = await createClient().from("proof_versions").select("id, item_id, version, state, approved_at, approval_source, sent_at, mockup_drive_file_id").eq("item_id", it.id).is("superseded_at", null).order("version", { ascending: false }).limit(1);
                             if (v?.[0]) setProofByItem(m => ({ ...m, [it.id]: v[0] }));
                           }
                           logJobActivity(job.id, msg);
@@ -3875,7 +3886,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                     try {
                       const sb = createClient();
                       const [{ data: v }, { data: fresh }]: any = await Promise.all([
-                        sb.from("proof_versions").select("id, item_id, version, state, approved_at, sent_at, mockup_drive_file_id")
+                        sb.from("proof_versions").select("id, item_id, version, state, approved_at, approval_source, sent_at, mockup_drive_file_id")
                           .eq("item_id", id).is("superseded_at", null).order("version", { ascending: false }).limit(1),
                         sb.from("item_files").select(FILE_COLS).eq("item_id", id).is("superseded_at", null).order("created_at"),
                       ]);
