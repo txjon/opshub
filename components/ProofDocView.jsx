@@ -7,7 +7,7 @@
 // unchanged so all callers (ArtTab editor/preview, proofs tab, client portal)
 // are unaffected.
 import React from "react";
-import { computeMockupLayout, MOCKUP_FRAME_ASPECT } from "@/lib/mockup-crop";
+import { computeMockupLayout, mockupFrameAspect } from "@/lib/mockup-crop";
 import ProofDocBody from "@/components/ProofDocBody";
 
 // Mockup in a fixed-aspect frame with a non-destructive crop (zoom + drag-pan in
@@ -33,7 +33,8 @@ function MockupFrame({ url, crop, edit }) {
     return () => { if (RO) RO.disconnect(); };
   }, []);
   const editable = !!(edit && edit.onCrop);
-  const A = MOCKUP_FRAME_ASPECT;
+  // Until the image has loaded, assume square (the common front/back mockup).
+  const A = dim ? mockupFrameAspect(dim.w, dim.h, crop) : 1;
   const fh = fw / A;
   const layout = (dim && fw) ? computeMockupLayout(dim.w, dim.h, fw, fh, crop) : null;
   const zoom = Math.max(1, (crop && crop.zoom) || 1);
@@ -42,19 +43,19 @@ function MockupFrame({ url, crop, edit }) {
   const onDown = (e) => {
     if (!editable || !canPan) return;
     e.preventDefault();
-    dragRef.current = { x: e.clientX, y: e.clientY, ox: (crop && crop.offsetX) || 0, oy: (crop && crop.offsetY) || 0, ovX: layout.overflowX, ovY: layout.overflowY, zoom };
+    dragRef.current = { x: e.clientX, y: e.clientY, ox: (crop && crop.offsetX) || 0, oy: (crop && crop.offsetY) || 0, ovX: layout.overflowX, ovY: layout.overflowY, zoom, aspect: A };
     const move = (ev) => {
       const d = dragRef.current; if (!d) return;
       const nx = d.ovX ? Math.max(-1, Math.min(1, d.ox + (ev.clientX - d.x) / (d.ovX / 2))) : 0;
       const ny = d.ovY ? Math.max(-1, Math.min(1, d.oy + (ev.clientY - d.y) / (d.ovY / 2))) : 0;
-      edit.onCrop({ zoom: d.zoom, offsetX: nx, offsetY: ny });
+      edit.onCrop({ zoom: d.zoom, offsetX: nx, offsetY: ny, aspect: d.aspect });
     };
     const up = () => { dragRef.current = null; window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
     window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
   };
 
   return (
-    <div style={{ padding: "16px 0 12px" }}>
+    <div style={{ padding: "14px 0 4px" }}>
       <div ref={frameRef} onMouseDown={onDown}
         style={{ position: "relative", width: "100%", aspectRatio: `${A}`, overflow: "hidden", borderRadius: 10, background: "#fff", border: editable ? "1px dashed #d4d4da" : "none", cursor: editable && canPan ? "grab" : "default" }}>
         {url && layout ? (
@@ -75,9 +76,9 @@ function MockupFrame({ url, crop, edit }) {
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
           <span style={{ fontSize: 9, fontWeight: 700, color: "#a0a0ad", textTransform: "uppercase", letterSpacing: "0.06em" }}>Zoom</span>
           <input type="range" min={1} max={3} step={0.02} value={zoom}
-            onChange={(e) => edit.onCrop({ zoom: Number(e.target.value), offsetX: (crop && crop.offsetX) || 0, offsetY: (crop && crop.offsetY) || 0 })}
+            onChange={(e) => edit.onCrop({ zoom: Number(e.target.value), offsetX: (crop && crop.offsetX) || 0, offsetY: (crop && crop.offsetY) || 0, aspect: A })}
             style={{ flex: 1, maxWidth: 240 }} />
-          {(zoom > 1.001 || (crop && (crop.offsetX || crop.offsetY))) && <button onClick={() => edit.onCrop({ zoom: 1, offsetX: 0, offsetY: 0 })} style={{ fontSize: 10, fontWeight: 600, color: "#6b6b78", background: "#fff", border: "1px solid #dcdce0", borderRadius: 5, padding: "2px 8px", cursor: "pointer", fontFamily: "'IBM Plex Sans', system-ui, sans-serif" }}>Reset</button>}
+          {(zoom > 1.001 || (crop && (crop.offsetX || crop.offsetY))) && <button onClick={() => edit.onCrop(null)} style={{ fontSize: 10, fontWeight: 600, color: "#6b6b78", background: "#fff", border: "1px solid #dcdce0", borderRadius: 5, padding: "2px 8px", cursor: "pointer", fontFamily: "'IBM Plex Sans', system-ui, sans-serif" }}>Reset</button>}
           <span style={{ fontSize: 10, color: "#a0a0ad" }}>{canPan ? "drag to pan" : ""}</span>
         </div>
       )}

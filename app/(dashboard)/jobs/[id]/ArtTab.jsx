@@ -6,7 +6,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useConfirm } from "@/components/useConfirm";
 import { uploadToDrive, registerFileInDb } from "@/lib/drive-upload-client";
 import { deriveProofSummary, PROOF_RENDERER_VERSION, isTagLoc } from "@/lib/proof-client";
-import { computeMockupLayout, MOCKUP_FRAME_ASPECT } from "@/lib/mockup-crop";
+import { computeMockupLayout, mockupFrameAspect } from "@/lib/mockup-crop";
 import ProofDocView from "@/components/ProofDocView";
 import { useClientBranding } from "@/lib/branding-client";
 import { logJobActivity } from "@/components/JobActivityPanel";
@@ -394,7 +394,7 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
   }
   // Non-destructive mockup crop transform { zoom, offsetX, offsetY } (spec field).
   const [mockupCrop, setMockupCrop] = useState(null);
-  // Bake the crop into a MOCKUP_FRAME_ASPECT canvas for the PDF (web + portal
+  // Bake the crop into a canvas shaped like the proof's mockup frame (mockupFrameAspect) for the PDF (web + portal
   // apply the SAME math via CSS in ProofDocView). Original mockup never touched.
   const [croppedMockupUrl, setCroppedMockupUrl] = useState(null);
   useEffect(() => {
@@ -404,7 +404,7 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
     im.onload = () => {
       if (cancelled) return;
       try {
-        const cw = 1200, ch = Math.round(cw / MOCKUP_FRAME_ASPECT);
+        const cw = 1200, ch = Math.round(cw / mockupFrameAspect(im.naturalWidth, im.naturalHeight, mockupCrop));
         const canvas = document.createElement("canvas");
         canvas.width = cw; canvas.height = ch;
         const ctx = canvas.getContext("2d");
@@ -774,7 +774,7 @@ export function ProofModal({ item, clientName, projectTitle, mockupFile, files, 
   // No more jsPDF second renderer — the web layout IS the PDF layout. Generated
   // on demand (download / exit-bake), not on every keystroke, so Browserless is
   // only hit when a PDF is actually needed. The mockup is pre-cropped to the
-  // 2:1 frame here (croppedMockupUrl) and mockupCrop is stripped server-side.
+  // frame's shape here (croppedMockupUrl) and mockupCrop is stripped server-side.
   async function buildProofPdfBlob() {
     const res = await fetch("/api/pdf/proof", {
       method: "POST",
