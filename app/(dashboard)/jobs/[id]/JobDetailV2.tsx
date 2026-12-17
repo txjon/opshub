@@ -2732,19 +2732,22 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                   <span style={{ fontFamily: mono, color: allLogged ? T.green : T.amber }}>1</span>Blanks · credit-card purchases
                   <span style={{ fontFamily: mono, color: allLogged ? T.green : T.amber }}>{blanksOrdered}/{blankItems.length} logged{allLogged ? " ✓" : ""}</span>
                 </span>
-                <button onClick={() => setSelectedIds(s => s.size === blankItems.length ? new Set() : new Set(blankItems.map((i: any) => i.id)))}
-                  style={{ fontSize: 11, fontWeight: 700, color: T.muted, background: "none", border: `1px solid ${T.border}`, borderRadius: 999, padding: "4px 11px", cursor: "pointer", fontFamily: font }}>
-                  {selectedIds.size === blankItems.length ? "Clear all" : "Select all"}
-                </button>
               </div>
               <div style={{ border: `1px solid ${T.border}`, borderRadius: 10, overflow: "hidden" }}>
-                {!isMobile && (
-                  <div style={{ display: "grid", gridTemplateColumns: cols, gap: 12, padding: "7px 12px", background: T.surface, borderBottom: `1px solid ${T.border}` }}>
-                    <span />
+                {(
+                  <div style={{ display: "grid", gridTemplateColumns: cols, gap: 12, alignItems: "center", padding: "7px 12px", background: T.surface, borderBottom: `1px solid ${T.border}` }}>
+                    {/* Select all / clear: the header checkbox over the row checkboxes. */}
+                    <input type="checkbox" title={selectedIds.size === blankItems.length ? "Clear all" : "Select all"}
+                      checked={blankItems.length > 0 && selectedIds.size === blankItems.length}
+                      ref={el => { if (el) el.indeterminate = selectedIds.size > 0 && selectedIds.size < blankItems.length; }}
+                      onChange={() => setSelectedIds(s => s.size === blankItems.length ? new Set() : new Set(blankItems.map((i: any) => i.id)))}
+                      style={{ width: 15, height: 15, accentColor: T.accent, cursor: "pointer", margin: 0 }} />
                     <span style={wlbl}>Blank · sizes</span>
-                    <span style={{ ...wlbl, textAlign: "right" }}>Est</span>
-                    <span style={{ ...wlbl, textAlign: "right" }}>Paid</span>
-                    <span style={{ ...wlbl, textAlign: "right" }}>State</span>
+                    {!isMobile && <>
+                      <span style={{ ...wlbl, textAlign: "right" }}>Est</span>
+                      <span style={{ ...wlbl, textAlign: "right" }}>Paid</span>
+                      <span style={{ ...wlbl, textAlign: "right" }}>State</span>
+                    </>}
                   </div>
                 )}
                 {blankItems.map((item: any, idx: number) => {
