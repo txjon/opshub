@@ -2724,7 +2724,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
               read-out — you key these into the supplier cart). Unlogged rows carry an
               amber edge; logged rows recede so what's left to do is what you see. */}
           {(() => {
-            const cols = isMobile ? "18px minmax(0,1fr)" : "18px minmax(0,1fr) 92px 118px 132px";
+            const cols = isMobile ? "18px minmax(0,1fr)" : "18px minmax(0,1fr) 92px 118px 150px";
             const allLogged = blanksOrdered === blankItems.length;
             return (<>
               <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
@@ -2772,9 +2772,11 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                   const cushion = calc - bc.raw;
                   const overList = ordered ? actual! - bc.raw : 0;
                   const bufPct = ordered && cushion > 0.005 ? Math.max(0, Math.round((overList / cushion) * 100)) : null;
+                  // Two short lines, not one long one: the state column is narrow
+                  // and a single line ran left under the Paid box.
                   const bufTxt = bufPct == null ? null
-                    : overList < -0.005 ? `−${fmtMoney(-overList)} under list`
-                    : `+${fmtMoney(overList)} over list · ${bufPct}% of buffer`;
+                    : overList < -0.005 ? <>−{fmtMoney(-overList)} under list</>
+                    : <>+{fmtMoney(overList)} over list<br />{bufPct}% of buffer</>;
                   const bufClr = bufPct == null ? T.faint : bufPct > 100 ? T.red : bufPct >= 75 ? T.amber : T.faint;
                   return (
                     <div key={item.id} style={{ display: "grid", gridTemplateColumns: cols, gap: isMobile ? 8 : 12, alignItems: "start", padding: "14px 12px", borderTop: idx === 0 ? "none" : `1px solid ${T.border}`, boxShadow: ordered ? "none" : `inset 3px 0 0 ${T.amber}`, opacity: ordered ? 0.78 : 1 }}>
@@ -2821,9 +2823,9 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                         <span style={{ display: "flex", alignItems: "center", gap: 3, justifyContent: "flex-end" }}><span style={{ fontSize: 11, color: T.muted }}>$</span>
                           <input key={item.id + ":c:" + (item.blanks_order_cost ?? "")} defaultValue={actual != null ? actual.toFixed(2) : ""} placeholder="paid" inputMode="decimal" onBlur={e => saveBlankCost(item, e.target.value)}
                             style={{ width: 92, padding: "6px 8px", borderRadius: 7, border: `1px solid ${ordered ? T.border : T.amber + "66"}`, background: T.surface, color: T.text, fontSize: 12, fontFamily: mono, outline: "none", textAlign: "right" }} /></span>
-                        <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2, whiteSpace: "nowrap" }}>
+                        <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2, whiteSpace: "nowrap", minWidth: 0 }}>
                           <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: stateClr }}>{stateTxt}</span>
-                          {bufTxt && <span style={{ fontSize: 10.5, color: bufClr, fontFamily: mono }}>{bufTxt}</span>}
+                          {bufTxt && <span style={{ fontSize: 10.5, color: bufClr, fontFamily: mono, textAlign: "right", lineHeight: 1.35 }}>{bufTxt}</span>}
                         </span>
                       </>)}
                     </div>
