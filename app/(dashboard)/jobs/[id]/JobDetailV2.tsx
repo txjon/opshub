@@ -2345,6 +2345,43 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
               </div>
             );
           })()}
+          {/* Per-item routing. Lived inside each vendor's PO details under
+              Purchasing, where nobody looked for it. An item with no route of
+              its own follows the job route above. */}
+          {(() => {
+            const live = items.filter((x: any) => !x.archived_at);
+            if (live.length < 2) return null;
+            const own = live.filter((x: any) => x.shipping_route && x.shipping_route !== route).length;
+            const dest = (r: string) => r === "drop_ship" ? "vendor → client" : r === "ship_through" ? "vendor → HPD → client" : r === "stage" ? "vendor → HPD → webstore" : "route not set";
+            return (
+              <div style={{ marginTop: 14 }}>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 8 }}>
+                  <span style={wlbl}>Routing by item</span>
+                  <span style={{ fontSize: 11.5, color: own ? T.amber : T.muted }}>{own ? `${own} of ${live.length} items routed differently from the job` : `All ${live.length} items follow the job route`}</span>
+                </div>
+                <div style={{ border: `1px solid ${T.border}`, borderRadius: 10, overflow: "hidden" }}>
+                  {live.map((it: any, i: number) => {
+                    const eff = it.shipping_route || route;
+                    const vendor = cpFor(it)?.printVendor || it.decorator || "";
+                    return (
+                      <div key={it.id} style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 1.4fr) minmax(0, 0.6fr) 190px minmax(0, 1fr)", gap: isMobile ? 6 : 12, alignItems: "center", padding: "8px 12px", borderTop: i ? `1px solid ${T.border}` : "none", background: it.shipping_route && it.shipping_route !== route ? `${T.amber}0d` : T.surface }}>
+                        <span style={{ fontSize: 13, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <span style={{ fontFamily: mono, fontSize: 10.5, fontWeight: 800, color: T.muted, marginRight: 7 }}>{letterOf(it.id)}</span>{it.name}
+                        </span>
+                        <span style={{ fontSize: 11.5, color: T.muted, fontFamily: mono }}>{vendor || "no vendor"}</span>
+                        <select value={it.shipping_route || ""} onChange={e => saveItemRoute(it, e.target.value)} title="Blank follows the job route" style={{ ...field, padding: "6px 8px", fontSize: 12 }}>
+                          <option value="">Job route{route ? ` (${(ROUTE_LABEL[route] || route).toLowerCase()})` : ""}</option>
+                          {clientShippingRoutes().map(r => <option key={r} value={r}>{ROUTE_LABEL[r] || r}</option>)}
+                          {it.shipping_route && !clientShippingRoutes().includes(it.shipping_route) && <option value={it.shipping_route}>{it.shipping_route}</option>}
+                        </select>
+                        <span style={{ fontSize: 11.5, color: eff ? T.muted : T.amber }}>{dest(eff)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
           {/* Destinations: the project's ship-to (client address book) + per-item
               per-size split across addresses. Mig 180. */}
           <DestinationsPanel jobId={job.id} clientId={job.client_id || null} route={route} shipToLocationId={job.ship_to_location_id || null}
@@ -2895,11 +2932,6 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                           <div key={item.id} style={{ background: T.card, borderRadius: 10, padding: "10px 12px" }}>
                             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
                               <span style={{ fontSize: 13, fontWeight: 700 }}><span style={{ fontFamily: mono, fontSize: 10.5, fontWeight: 800, color: T.muted, marginRight: 7 }}>{letterOf(item.id)}</span>{item.name}{carriedFrom(item)?.ref && <span style={{ fontFamily: mono, fontSize: 10.5, color: T.green, marginLeft: 8 }}>re-order of {carriedFrom(item)!.ref}</span>}</span>
-                              <select value={item.shipping_route || ""} onChange={e => saveItemRoute(item, e.target.value)} title="Per-item route (blank = job route)" style={{ ...field, width: "auto", padding: "5px 8px", fontSize: 11 }}>
-                                <option value="">route: job default</option>
-                                {clientShippingRoutes().map(r => <option key={r} value={r}>{r.replace(/_/g, "-")}</option>)}
-                                {item.shipping_route && !clientShippingRoutes().includes(item.shipping_route) && <option value={item.shipping_route}>{item.shipping_route}</option>}
-                              </select>
                             </div>
                             <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10 }}>
                               {/* "Production files link" is gone. It held a Drive
