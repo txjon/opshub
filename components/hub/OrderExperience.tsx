@@ -71,11 +71,17 @@ export function OrderExperience({ data, token, onAction }: {
   const netTerms = /^net/.test(termsRaw);
   const termsLabel = TERMS[termsRaw] || (project.paymentTerms ? String(project.paymentTerms).replace(/_/g, " ") : "");
 
-  const actualProofs = items.flatMap((i: any) => (i.proofs || []).filter((p: any) => p.stage === "proof"));
+  // "Proof not needed" items are out of the approval story entirely, same as
+  // the internal gate (lib/proof-gate) and the item label (client-phase). They
+  // can still carry a proof FILE, e.g. a reorder copies the original order's
+  // proof, and counting that pending file asked FOG to "approve updated
+  // proofs" on a reorder that had nothing to approve (HPD-2612-028, Dec 2026).
+  const actualProofs = items.filter((i: any) => !i.noProofNeeded)
+    .flatMap((i: any) => (i.proofs || []).filter((p: any) => p.stage === "proof"));
   const hasProofs = actualProofs.length > 0;
   // An internally-approved item (client PO / verbal sign-off recorded by the
   // team) settles its proofs — same rule as the internal lifecycle gate.
-  const itemProofsSettled = (i: any) => i.internalApproved
+  const itemProofsSettled = (i: any) => i.noProofNeeded || i.internalApproved
     || (i.proofs || []).filter((p: any) => p.stage === "proof").every((p: any) => p.approval === "approved");
   const allProofsApproved = hasProofs && items.every(itemProofsSettled);
   const needsYou = items.filter((it: any) => itemClientPhase(it).label === "Awaiting your approval");
