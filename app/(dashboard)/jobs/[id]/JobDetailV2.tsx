@@ -2768,21 +2768,24 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                   const bufTxt = bufPct == null ? null : `${bufPct}% of buffer used`;
                   const bufClr = bufPct == null ? T.faint : bufPct > 100 ? T.red : bufPct >= 75 ? T.amber : T.faint;
                   return (
-                    <div key={item.id} style={{ display: "grid", gridTemplateColumns: cols, gap: isMobile ? 8 : 12, alignItems: "center", padding: "9px 12px", borderTop: idx === 0 ? "none" : `1px solid ${T.border}44`, boxShadow: ordered ? "none" : `inset 3px 0 0 ${T.amber}`, opacity: ordered ? 0.78 : 1 }}>
-                      <input type="checkbox" checked={sel} onChange={() => toggleSel(item.id)} style={{ width: 15, height: 15, accentColor: T.accent, cursor: "pointer" }} />
+                    <div key={item.id} style={{ display: "grid", gridTemplateColumns: cols, gap: isMobile ? 8 : 12, alignItems: "start", padding: "14px 12px", borderTop: idx === 0 ? "none" : `1px solid ${T.border}`, boxShadow: ordered ? "none" : `inset 3px 0 0 ${T.amber}`, opacity: ordered ? 0.78 : 1 }}>
+                      <input type="checkbox" checked={sel} onChange={() => toggleSel(item.id)} style={{ width: 15, height: 15, accentColor: T.accent, cursor: "pointer", marginTop: 3 }} />
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+                        {/* Same shape on every row: PO ref + blank on line one (never
+                            wraps, so the blank always lands in the same spot), the
+                            item name under it, then the size run. */}
+                        <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0, whiteSpace: "nowrap" }}>
                           {/* Purchasing reference = QB invoice number (matches how vendor
                               invoices tie back to invoiced jobs). Job number only pre-invoice. */}
-                          <span style={{ fontFamily: mono, fontSize: 12, fontWeight: 800, color: T.text }}>{(job.qb_invoice_number || job.job_number)}-{letterOf(item.id)}</span>
-                          <span style={{ fontSize: 12, color: T.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}</span>
-                          <span style={{ fontSize: 13.5, fontWeight: 800 }}>
+                          <span style={{ fontFamily: mono, fontSize: 12.5, fontWeight: 800, color: T.text, flexShrink: 0 }}>{(job.qb_invoice_number || job.job_number)}-{letterOf(item.id)}</span>
+                          <span style={{ fontSize: 14, fontWeight: 800, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
                             {item.blank_vendor || <span style={{ color: T.amber }}>No blank assigned</span>}
                             {item.blank_sku && <span style={{ color: T.muted, fontWeight: 700 }}> · {item.blank_sku}</span>}
                           </span>
                         </div>
+                        <div style={{ fontSize: 12, color: T.muted, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}</div>
                         {sizes.length > 0 && (
-                          <div style={{ fontFamily: mono, fontSize: 15, color: T.muted, marginTop: 6, display: "flex", flexWrap: "wrap", alignItems: "baseline", columnGap: 16, rowGap: 4 }}>
+                          <div style={{ fontFamily: mono, fontSize: 15, color: T.muted, marginTop: 8, display: "flex", flexWrap: "wrap", alignItems: "baseline", columnGap: 16, rowGap: 4 }}>
                             {/* Wraps, never clips: a clipped run hides its top sizes. */}
                             {/* Size in HPD blue, qty in white; a zero size is all amber so it reads as "skip this one". */}
                             {sizes.map(sz => { const n = Number(item.qtys[sz]) || 0; return <span key={sz} style={{ whiteSpace: "nowrap", fontWeight: 800 }}><span style={{ color: n ? T.blue : T.amber }}>{sz} </span><span style={{ color: n ? T.text : T.amber }}>{n}</span></span>; })}
@@ -2790,7 +2793,7 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                           </div>
                         )}
                         {(() => { const ro = repOrderFor(item.id); return ro ? (
-                          <div title={`Sent to ${ro.to_email}`} style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: T.blue, marginTop: 3 }}>
+                          <div title={`Sent to ${ro.to_email}`} style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: T.blue, marginTop: 6 }}>
                             Ordered via rep · {ro.supplier} · {new Date(ro.sent_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                           </div>
                         ) : null; })()}
