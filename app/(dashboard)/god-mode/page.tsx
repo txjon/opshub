@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { godGate } from "@/lib/god";
 import { GodModeClient, type ClientStat, type DecoratorStat, type CashRow, type CategoryStat } from "@/components/GodModeClient";
 import { effectiveRevenue, effectiveCost, pnlJobs } from "@/lib/revenue";
 import { buildAr } from "@/lib/ar";
@@ -11,20 +12,15 @@ import { computeVarianceSummary } from "@/lib/variance";
 import { shippingVarianceNet, isFreightSource } from "@/lib/ups-freight";
 import { addDays, todayPacific } from "@/lib/dates";
 
-// Owner cockpit. Gated by is_god OR an explicit /god-mode page grant (the
-// access model) — NOT a hardcoded email, which broke god-by-flag accounts and
-// co-owners (e.g. Corey) who were granted it. Middleware enforces the same;
-// this is defense-in-depth at the page.
+// Owner cockpit, part of The Business: is_god only (lib/god). Middleware
+// enforces the same; this is defense-in-depth at the page.
 
 export const dynamic = "force-dynamic";
 
 export default async function GodModePage() {
+  const gate = await godGate();
+  if (gate !== "ok") redirect(gate === "signed_out" ? "/login" : "/house");
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
-  const { data: gate } = await supabase.from("profiles").select("is_god, page_access").eq("id", user.id).single();
-  const allowed = gate?.is_god === true || (((gate?.page_access as string[] | null) || []).includes("/god-mode"));
-  if (!allowed) redirect("/house");
 
   // ── Fetch ─────────────────────────────────────────────────────────────
   const [

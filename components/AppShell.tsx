@@ -8,7 +8,7 @@ import { useIsMobile } from "@/lib/useIsMobile";
 import { grantedPages } from "@/lib/access";
 import { V2_WRITES_LIVE, STUDIO_UNDER_DEV, STUDIO_HIDDEN_HREFS } from "@/lib/v2-flags";
 
-type Department = "owner" | "labs" | "distro" | "ecomm" | "contacts" | "settings" | "billing";
+type Department = "business" | "owner" | "labs" | "distro" | "ecomm" | "contacts" | "settings" | "billing";
 
 // v2 warehouse cutover nav swap. When live: relabel the v2 pages to the primary
 // department names and drop the legacy twins if they're also present. For the
@@ -29,8 +29,9 @@ function swapV2Nav(items: { href: string; label: string }[]): { href: string; la
 }
 
 const DEPT_NAV: Record<Department, { href: string; label: string }[]> = {
+  // god-only: gods always get the catalog nav, so the legacy fallback has none
+  business: [],
   owner: [
-    // Insights merged into God Mode ("Overview") — /insights now redirects there.
     { href: "/reconciliation", label: "Bills" },
     { href: "/reports", label: "Reports" },
     { href: "/hours", label: "Hours" },
@@ -149,12 +150,12 @@ export function AppShell({
   // Nav cleanup (Jon, Aug 13): three branded pillars + People + The Office in
   // the main list; Team/Integrations join References/Toolkit as bottom
   // utilities. Billing folded into The Office; Releases moved to The Shop.
-  const GROUP_ORDER: Department[] = ["labs", "distro", "ecomm", "contacts", "owner"];
-  const GROUP_LABELS: Record<string, string> = { labs: "Labs", distro: "Distro", ecomm: "Ecomm", contacts: "People", owner: "The Office", billing: "Billing", settings: "Admin" };
+  const GROUP_ORDER: Department[] = ["labs", "distro", "ecomm", "contacts", "owner", "business"];
+  const GROUP_LABELS: Record<string, string> = { labs: "Labs", distro: "Distro", ecomm: "Ecomm", contacts: "People", owner: "The Office", business: "The Business", billing: "Billing", settings: "Admin" };
   // Groups whose header IS their home page (big clickable pillar). Groups
   // without one (People, The Office) get a plain label header — no more
   // "first page accidentally becomes the header" (Intake, Overview).
-  const GROUP_HOMES: Partial<Record<Department, string>> = { labs: "/house", distro: "/the-distro", ecomm: "/ecomm" };
+  const GROUP_HOMES: Partial<Record<Department, string>> = { labs: "/house", distro: "/the-distro", ecomm: "/ecomm", business: "/business" };
   const filterNavItems = (items: { href: string; label: string }[]) => {
     const swapped = swapV2Nav(items);
     const studioFiltered = STUDIO_UNDER_DEV ? swapped.filter((i: any) => !STUDIO_HIDDEN_HREFS.includes(i.href)) : swapped;
@@ -172,7 +173,6 @@ export function AppShell({
       if (usePerUser) items = navByGroup[g] || [];
       else if (departments.includes(g)) {
         items = DEPT_NAV[g] || [];
-        if (g === "owner" && email === "jon@housepartydistro.com") items = [{ href: "/god-mode", label: "Overview" }, ...items];
       }
       let filtered = filterNavItems(items);
       const first = NAV_FIRST[g];

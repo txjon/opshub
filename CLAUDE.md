@@ -137,6 +137,10 @@ curves, `applyBlankToItem`), `ArtTab.jsx` (`ProofModal`, file cards),
 - `/billing` (a.k.a. reconciliation) — AP: billing queue (PO expected vs
   billed per job×vendor), bill history, freight, variances. "Mark fully
   billed" on a zero-billed PO records a `pre_opshub` bill at the PO amount.
+- `/business` (The Business) — is_god ONLY, the group a page grant can't open:
+  obligations, payment methods, runbook, who to call (`business_*` tables, mig
+  231, RLS = `is_god_session()`), plus the god modes. Server checks go through
+  `lib/god`. Its rows are private: never commit seed data or exports.
 - `/god-mode` — owner cockpit; consumes lib/ar + costing summaries.
 - `/studio` + designer flows — product/design pipeline (art_briefs, design
   work orders, designer magic links). Studio work targets the client hub.

@@ -17,6 +17,7 @@ const LABELS: [RegExp, string][] = [
   [/^\/clients/, "Clients"],
   [/^\/invoices/, "Invoices"],
   [/^\/billing/, "Bills"],
+  [/^\/business/, "The Business"],
   [/^\/god-mode/, "God Mode"],
   [/^\/drops/, "Releases"],
   [/^\/ecomm/, "The Shop"],

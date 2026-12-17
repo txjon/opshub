@@ -1,5 +1,4 @@
 Group,Page,Route,What it does,Sensitive,Jon,Adrien,Drake,Taylor,Abigail,Corey,Dante,Goose
-Owner,Owner Overview (God Mode),/god-mode,"Revenue, AR aging, margins, cash — the owner cockpit",$$ OWNER,X,,,,,,,
 Owner,Reports,/reports,Revenue / margin / turnaround reports + CSV exports,$$ OWNER,X,,,,,,,
 Owner,Reconciliation,/reconciliation,"Vendor bills -> QuickBooks, remittance, cost variances (+ future hours->bill)",$$ OWNER,X,,,,,,,
 Owner,Integrations,/integrations,QuickBooks + external connections / API tokens,$$ OWNER,X,,,,,,,

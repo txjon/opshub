@@ -5,7 +5,7 @@
 // time, product mix, size distribution, top-N) — rebuilt in the magazine
 // grammar: dark ground, display type, house blue for data, hover tells the
 // number, one client selector drives every module.
-// Access: catalogued sensitive; API gate mirrors /god-mode (is_god or grant).
+// Access: catalogued sensitive; API gate mirrors /god-mode (is_god only).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { H, HUB_PAGE } from "@/components/hub/theme";
 

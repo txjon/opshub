@@ -18,7 +18,7 @@ const DRY = process.argv.includes('--dry');
 // Routes that exist in lib/access PAGE_CATALOG today (the grantable set).
 // /warehouse + /templates are retired; /billing arrives in Phase 1.5.
 const CATALOG = new Set([
-  '/god-mode','/reports','/reconciliation','/integrations',
+  '/reports','/reconciliation','/integrations',
   '/jobs','/studio','/production',
   '/distro','/receiving','/shipping','/fulfillment','/hours',
   '/ecomm','/intake','/clients','/decorators','/settings/designers',

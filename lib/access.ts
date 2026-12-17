@@ -2,7 +2,7 @@
 //
 // Access model (decided 2026-06-29, see opshub-permissions-plan.md):
 //   - Each user has profiles.page_access: string[] of page keys (= hrefs) they may reach.
-//   - is_god → everything.
+//   - is_god → everything. The "business" group is is_god ONLY (GOD_ONLY below).
 //   - If page_access is set (non-empty) → membership in that list IS the grant (enforced).
 //   - If page_access is NULL/empty → FALL BACK to the legacy role→group rule, so users who
 //     haven't been seeded yet keep working (fail-safe rollout). Once everyone is seeded the
@@ -11,7 +11,7 @@
 
 import { V2_WRITES_LIVE, STUDIO_UNDER_DEV, STUDIO_HIDDEN_HREFS } from "./v2-flags";
 
-export type PageGroup = "owner" | "labs" | "distro" | "ecomm" | "contacts" | "settings" | "billing" | "side";
+export type PageGroup = "business" | "owner" | "labs" | "distro" | "ecomm" | "contacts" | "settings" | "billing" | "side";
 
 export type CatalogPage = {
   key: string;       // stable id stored in page_access — equals href
@@ -26,7 +26,7 @@ export type CatalogPage = {
 // pathToPageKey sorts by href length itself, so prefix matching is unaffected.
 export const PAGE_CATALOG: CatalogPage[] = [
   // The Office — owner / financial. Sidebar order = this order (Jon, Sep 16
-  // 2026): money first, cockpits after. /reconciliation is /billing's twin
+  // 2026): money first. /reconciliation is /billing's twin
   // (redirects there) and rides along hidden.
   // Financial V2 Phase 1 — the AR index (docs/financial-v2-phase1-invoices.md)
   { key: "/invoices", href: "/invoices", label: "Invoices", group: "owner", sensitive: true },
@@ -35,9 +35,17 @@ export const PAGE_CATALOG: CatalogPage[] = [
   { key: "/billing", href: "/billing", label: "Bills", group: "owner", sensitive: true },
   { key: "/reconciliation", href: "/reconciliation", label: "Reconciliation", group: "owner", sensitive: true },
   { key: "/reports", href: "/reports", label: "Reports", group: "owner", sensitive: true },
-  { key: "/god-mode", href: "/god-mode", label: "God Mode", group: "owner", sensitive: true },
-  { key: "/god-mode-v2", href: "/god-mode-v2", label: "God Mode V2", group: "owner", sensitive: true },
-  { key: "/fog-analytics", href: "/fog-analytics", label: "FOG God Mode", group: "owner", sensitive: true },
+  // The Business (Dec 17 2026): what it takes to run the company, plus the god
+  // modes. GOD ONLY: is_god opens it, a page grant or an owner role does not.
+  // The data is locked the same way in the database (mig 231, is_god_session).
+  { key: "/business", href: "/business", label: "The Business", group: "business", sensitive: true },
+  { key: "/business/obligations", href: "/business/obligations", label: "Obligations", group: "business", sensitive: true },
+  { key: "/business/payment-methods", href: "/business/payment-methods", label: "Payment Methods", group: "business", sensitive: true },
+  { key: "/business/runbook", href: "/business/runbook", label: "Runbook", group: "business", sensitive: true },
+  { key: "/business/contacts", href: "/business/contacts", label: "Who to Call", group: "business", sensitive: true },
+  { key: "/god-mode", href: "/god-mode", label: "God Mode", group: "business", sensitive: true },
+  { key: "/god-mode-v2", href: "/god-mode-v2", label: "God Mode V2", group: "business", sensitive: true },
+  { key: "/fog-analytics", href: "/fog-analytics", label: "FOG God Mode", group: "business", sensitive: true },
   // Labs / production
   { key: "/house", href: "/house", label: "The House", group: "labs" },
   // Intake moved under The House, above Projects (Jon, 2026-09-14 nav cleanup)
@@ -82,6 +90,10 @@ export const PAGE_CATALOG: CatalogPage[] = [
   { key: "/toolkit", href: "/toolkit", label: "Toolkit", group: "side" },
   { key: "/references", href: "/references", label: "References", group: "side" },
 ];
+
+// Groups only an is_god session may reach. Grants and role fallbacks are
+// ignored for these, so nobody lands here by a seeding slip.
+const GOD_ONLY = new Set<PageGroup>(["business"]);
 
 const CATALOG_BY_KEY: Record<string, CatalogPage> = Object.fromEntries(PAGE_CATALOG.map(p => [p.key, p]));
 // Longest href first so /settings/designers wins over /settings, /jobs/[id] maps to /jobs, etc.
@@ -146,6 +158,7 @@ export function canAccessKey(key: string, user: AccessUser): boolean {
   if (user.isGod) return true;
   const cat = CATALOG_BY_KEY[key];
   if (!cat) return true; // uncatalogued → don't block (fail-open)
+  if (GOD_ONLY.has(cat.group)) return false;
   if (hasExplicit(user)) {
     if (user.pageAccess!.includes(key)) return true;
     // When the v2 cutover is live, a grant of a page's twin covers it too.
@@ -182,7 +195,7 @@ export function grantedPages(user: AccessUser): CatalogPage[] {
     // When live, surface the v2 twin of any granted legacy page (and vice versa)
     // so the swapped nav has the v2 entries to show. AppShell then hides legacy.
     if (V2_WRITES_LIVE) for (const k of user.pageAccess!) if (V2_TWIN_OF[k]) set.add(V2_TWIN_OF[k]);
-    return hide(PAGE_CATALOG.filter(p => set.has(p.key)));
+    return hide(PAGE_CATALOG.filter(p => set.has(p.key) && !GOD_ONLY.has(p.group)));
   }
   const groups = ROLE_GROUPS[user.role || "viewer"] || [];
   return hide(PAGE_CATALOG.filter(p => groups.includes(p.group)));

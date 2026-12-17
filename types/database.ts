@@ -714,6 +714,196 @@ export type Database = {
           { foreignKeyName: "blank_supplier_contacts_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] }
         ];
       };
+      business_contacts: {
+        Row: {
+          id: string;
+          company_id: string | null;
+          name: string;
+          org: string | null;
+          role: string | null;
+          email: string | null;
+          phone: string | null;
+          owns: string | null;
+          note: string | null;
+          sort: number;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          company_id?: string | null;
+          name: string;
+          org?: string | null;
+          role?: string | null;
+          email?: string | null;
+          phone?: string | null;
+          owns?: string | null;
+          note?: string | null;
+          sort?: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          company_id?: string | null;
+          name?: string;
+          org?: string | null;
+          role?: string | null;
+          email?: string | null;
+          phone?: string | null;
+          owns?: string | null;
+          note?: string | null;
+          sort?: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          { foreignKeyName: "business_contacts_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] }
+        ];
+      };
+      business_obligations: {
+        Row: {
+          id: string;
+          company_id: string | null;
+          vendor: string;
+          account: string | null;
+          annual_amount: number;
+          cadence: string;
+          day_of_month: number | null;
+          payment_method_id: string | null;
+          contact_id: string | null;
+          owner: string;
+          pay_url: string | null;
+          login_url: string | null;
+          note: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          company_id?: string | null;
+          vendor: string;
+          account?: string | null;
+          annual_amount?: number;
+          cadence?: string;
+          day_of_month?: number | null;
+          payment_method_id?: string | null;
+          contact_id?: string | null;
+          owner?: string;
+          pay_url?: string | null;
+          login_url?: string | null;
+          note?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          company_id?: string | null;
+          vendor?: string;
+          account?: string | null;
+          annual_amount?: number;
+          cadence?: string;
+          day_of_month?: number | null;
+          payment_method_id?: string | null;
+          contact_id?: string | null;
+          owner?: string;
+          pay_url?: string | null;
+          login_url?: string | null;
+          note?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          { foreignKeyName: "business_obligations_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] },
+          { foreignKeyName: "business_obligations_payment_method_id_fkey"; columns: ["payment_method_id"]; isOneToOne: false; referencedRelation: "business_payment_methods"; referencedColumns: ["id"] },
+          { foreignKeyName: "business_obligations_contact_id_fkey"; columns: ["contact_id"]; isOneToOne: false; referencedRelation: "business_contacts"; referencedColumns: ["id"] }
+        ];
+      };
+      business_payment_methods: {
+        Row: {
+          id: string;
+          company_id: string | null;
+          label: string;
+          kind: string;
+          holder: string | null;
+          status: string;
+          closes_on: string | null;
+          note: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          company_id?: string | null;
+          label: string;
+          kind?: string;
+          holder?: string | null;
+          status?: string;
+          closes_on?: string | null;
+          note?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          company_id?: string | null;
+          label?: string;
+          kind?: string;
+          holder?: string | null;
+          status?: string;
+          closes_on?: string | null;
+          note?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          { foreignKeyName: "business_payment_methods_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] }
+        ];
+      };
+      business_tasks: {
+        Row: {
+          id: string;
+          company_id: string | null;
+          frequency: string;
+          sort: number;
+          title: string;
+          owner: string;
+          detail: string | null;
+          why: string | null;
+          at_risk: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          company_id?: string | null;
+          frequency: string;
+          sort?: number;
+          title: string;
+          owner?: string;
+          detail?: string | null;
+          why?: string | null;
+          at_risk?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          company_id?: string | null;
+          frequency?: string;
+          sort?: number;
+          title?: string;
+          owner?: string;
+          detail?: string | null;
+          why?: string | null;
+          at_risk?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          { foreignKeyName: "business_tasks_company_id_fkey"; columns: ["company_id"]; isOneToOne: false; referencedRelation: "companies"; referencedColumns: ["id"] }
+        ];
+      };
       buy_sheet_lines: {
         Row: {
           id: string;
@@ -3637,6 +3827,7 @@ export type Database = {
           updated_at: string;
           archived_at: string | null;
           client_updated_at: string | null;
+          hpd_seen_at: string | null;
         };
         Insert: {
           id?: string;
@@ -3649,6 +3840,7 @@ export type Database = {
           updated_at?: string;
           archived_at?: string | null;
           client_updated_at?: string | null;
+          hpd_seen_at?: string | null;
         };
         Update: {
           id?: string;
@@ -3661,6 +3853,7 @@ export type Database = {
           updated_at?: string;
           archived_at?: string | null;
           client_updated_at?: string | null;
+          hpd_seen_at?: string | null;
         };
         Relationships: [
           { foreignKeyName: "line_sheets_client_id_fkey"; columns: ["client_id"]; isOneToOne: false; referencedRelation: "clients"; referencedColumns: ["id"] }

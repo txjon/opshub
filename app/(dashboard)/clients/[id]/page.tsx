@@ -299,6 +299,18 @@ export default function ClientSpacePage() {
 
 // ── Overview: the room at a glance ──
 function Overview({ client, contacts, wire, model, briefs, secHead, onEdit, qbNote, onLocationsSaved }: any) {
+  // The FOG God Mode link shows only to the people who can open it.
+  const [isGod, setIsGod] = useState(false);
+  useEffect(() => {
+    if (client.id !== FOG_CLIENT_ID) return;
+    (async () => {
+      const db = createClient();
+      const { data: { user } } = await db.auth.getUser();
+      if (!user) return;
+      const { data } = await db.from("profiles").select("is_god").eq("id", user.id).single();
+      setIsGod(data?.is_god === true);
+    })();
+  }, [client.id]);
   const wt = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   return (
     <>
@@ -308,7 +320,7 @@ function Overview({ client, contacts, wire, model, briefs, secHead, onEdit, qbNo
             <div style={{ flex: 1 }}>{secHead("People.", "who picks up when you call")}</div>
             {/* Deliberate edit (Jul-24 spec): explicit action -> modal, never
                 casual inline — client info shouldn't be fat-fingered. */}
-            {client.id === FOG_CLIENT_ID && (
+            {client.id === FOG_CLIENT_ID && isGod && (
               <a href="/fog-analytics" style={{ borderRadius: 999, border: `1px solid ${H.line}`, background: "transparent", color: H.dim, fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", padding: "8px 14px", cursor: "pointer", fontFamily: H.font, alignSelf: "center", textDecoration: "none" }}>God Mode</a>
             )}
             <button onClick={onEdit} style={{ borderRadius: 999, border: `1px solid ${H.line}`, background: "transparent", color: H.dim, fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", padding: "8px 14px", cursor: "pointer", fontFamily: H.font, alignSelf: "center" }}>✎ Edit client</button>

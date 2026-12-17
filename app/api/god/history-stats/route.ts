@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { godGate } from "@/lib/god";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
@@ -10,7 +10,7 @@ export const fetchCache = "force-no-store";
 
 // God Mode V2 data feed — the six imported years, compacted for client-side
 // interactivity (one fetch, all filtering happens in the browser).
-// Gate mirrors /god-mode: is_god OR an explicit page grant.
+// Gate mirrors /god-mode: is_god only (lib/god).
 
 function admin() {
   return createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
@@ -31,13 +31,9 @@ async function pageAll(db: any, table: string, cols: string) {
 
 export async function GET() {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const { data: gate } = await supabase.from("profiles").select("is_god, page_access").eq("id", user.id).single();
-    const pa = (((gate as any)?.page_access as string[] | null) || []);
-    const allowed = (gate as any)?.is_god === true || pa.includes("/god-mode-v2") || pa.includes("/god-mode");
-    if (!allowed) return NextResponse.json({ error: "Not available" }, { status: 403 });
+    const gate = await godGate();
+    if (gate === "signed_out") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (gate !== "ok") return NextResponse.json({ error: "Not available" }, { status: 403 });
 
     const db = admin();
     // Every line ships with an overlap flag (o: 1 = this line IS an OpsHub
