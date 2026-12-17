@@ -2765,10 +2765,16 @@ export function JobDetailV2({ job: jobProp, items: itemsProp = [], payments: pay
                   // of M (Drake, Nov 2026).
                   const sizes = sortSizes(Object.keys(item.qtys || {}));
                   const stateClr = !ordered ? T.amber : (actual! > calc + 0.005 ? T.red : T.green);
-                  const stateTxt = !ordered ? "not logged" : Math.abs(actual! - calc) < 0.005 ? "logged ✓" : actual! > calc ? `+${fmtMoney(actual! - calc)} over` : `−${fmtMoney(calc - actual!)} under`;
+                  // Two baselines, each named: the STATE is against the estimate
+                  // (list + buffer); the line under it is against LIST price. "Under"
+                  // next to "55% of buffer used" read as a contradiction (Dec 2026).
+                  const stateTxt = !ordered ? "not logged" : Math.abs(actual! - calc) < 0.005 ? "logged ✓" : actual! > calc ? `+${fmtMoney(actual! - calc)} over est` : `−${fmtMoney(calc - actual!)} under est`;
                   const cushion = calc - bc.raw;
-                  const bufPct = ordered && cushion > 0.005 ? Math.max(0, Math.round(((actual! - bc.raw) / cushion) * 100)) : null;
-                  const bufTxt = bufPct == null ? null : `${bufPct}% of buffer used`;
+                  const overList = ordered ? actual! - bc.raw : 0;
+                  const bufPct = ordered && cushion > 0.005 ? Math.max(0, Math.round((overList / cushion) * 100)) : null;
+                  const bufTxt = bufPct == null ? null
+                    : overList < -0.005 ? `−${fmtMoney(-overList)} under list`
+                    : `+${fmtMoney(overList)} over list · ${bufPct}% of buffer`;
                   const bufClr = bufPct == null ? T.faint : bufPct > 100 ? T.red : bufPct >= 75 ? T.amber : T.faint;
                   return (
                     <div key={item.id} style={{ display: "grid", gridTemplateColumns: cols, gap: isMobile ? 8 : 12, alignItems: "start", padding: "14px 12px", borderTop: idx === 0 ? "none" : `1px solid ${T.border}`, boxShadow: ordered ? "none" : `inset 3px 0 0 ${T.amber}`, opacity: ordered ? 0.78 : 1 }}>
